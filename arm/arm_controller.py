@@ -90,6 +90,9 @@ class ArmController:
             raise TypeError("policy and clock required")
         self.communication, self.workspace, self.safety, self.interlock = communication, workspace, safety, interlock
         self.policy, self.clock = policy, clock
+        if clock is not interlock.clock or clock is not communication.clock or clock is not safety.clock:
+            raise ValueError("components must share one monotonic clock")
+        interlock.configure_arm_standby(policy.standby_pose, policy.standby_proof_ttl)
         self.issuer = SegmentAuthorizationIssuer(interlock, workspace)
         self._gate = Lock()
         self._closed = False

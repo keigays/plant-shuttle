@@ -174,6 +174,7 @@ class OfflineAdapter:
         self._identity = expected_identity
         self._pose_matches = pose_matches
         self._thread = None
+        self._exchange_guard = None
         self._session = None
         self._connected = False
         self._blocked = False
@@ -192,6 +193,11 @@ class OfflineAdapter:
     @property
     def blocked(self):
         return self._blocked
+
+    def _bind_exchange_guard(self, guard):
+        if self._thread is not None or self._exchange_guard is not None or not callable(guard):
+            raise ValueError("offline exchange guard must be bound once before use")
+        self._exchange_guard = guard
 
     def _claim(self):
         if self._thread is None:
@@ -213,13 +219,14 @@ class OfflineAdapter:
         self._poisoned |= poison
         return CommunicationError(reason, unknown)
 
-    def _exchange(self, frame, size, deadline):
+    def _exchange(self, frame, size, deadline, *, management=False):
         self._time(deadline)
         if self._poisoned:
             raise CommunicationError("offline channel correlation lost", True)
+        if not management and self._exchange_guard is not None:
+            self._exchange_guard()
         self._sequence += 1
         seq = self._sequence
-        start = self.clock()
         parser = ResponseParser(frame.command, frame.control, size)
         data = frame.encode()
         try:
@@ -360,7 +367,7 @@ class OfflineAdapter:
             try:
                 self._time(deadline)
                 sent = StopSendStatus.UNKNOWN
-                _, ack_time, seq = self._exchange(Frame(STOP, 1), 0, deadline)
+                _, ack_time, seq = self._exchange(Frame(STOP, 1), 0, deadline, management=True)
                 sent = StopSendStatus.SENT
                 sample = self._transport.static_sample(seq, deadline)
                 self._time(deadline)

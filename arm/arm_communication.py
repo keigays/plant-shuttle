@@ -393,6 +393,9 @@ class ArmCommunication:
             except Exception as exc:
                 with self._cv:
                     if req.kind == "disconnect":
+                        if self.interlock is not None and self.interlock.arm_closing:
+                            self._shutdown_failed = True
+                            self._quarantined = True
                         if not req.future.done():
                             req.future.set_exception(CommunicationError("disconnect failed", True))
                     elif req.kind == "stop":
@@ -754,8 +757,10 @@ class ArmCommunication:
             if not self._connected and self._session is None:
                 return
             def perform(req):
-                self.backend.disconnect(req.deadline)
+                result = self.backend.disconnect(req.deadline)
                 with self._cv:
+                    if self.interlock is not None and self.interlock.arm_closing and result is not True:
+                        raise CommunicationError("disconnect not confirmed", True)
                     if self.clock() >= req.deadline or self._quarantined or req.future.done():
                         raise CommunicationError("disconnect deadline expired", True)
                     self._connected = False

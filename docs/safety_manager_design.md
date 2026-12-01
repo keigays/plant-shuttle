@@ -17,7 +17,7 @@ revokeは双方禁止・世代更新・未受付予約取消・異常原因保�
 実装者は通信境界の公開された同期スナップショット/予約APIを使用し、private属性直接参照や別ロックの二重管理を避ける。具体契約は以下のT05レビュー追補を正とする。
 ## SafetyManager
 SafetyManager(interlock,communication,clock,policy)。
-motion_allowed()->bool は現在のARM券・証拠・通信異常/停止ラッチを同一共有ロックで評価する観測API。Trueでも指令受付を代替しない。初期化と受粉の条件を分離する。monitor()->bool は一回の監視（周期実行はT06/T08）。ARM動作中は新鮮な通信状態、AGV停止・校正等の必要証拠、期限、通信ラッチを検証。正常な未接続初期状態を異常扱いしない。接続中の状態不明・通信例外・fault True/None・motion UNKNOWN、必要証拠消失、監視期限超過は動作中ならrevokeし停止要求。初期化中は手順に応じて接続前の観測不要とするが許可条件を緩めない。既存read_status()は通信層で新鮮性を検証するが時刻を返さないため、T05では照会開始からの期限と公開同期状態を検証し、観測のキャッシュ利用を禁止。監視の同時実行は一回に集約、期限を更新し続けない。
+motion_allowed()->bool は現在のARM券・証拠・通信異常/停止ラッチを同一共有ロックで評価する観測API。Trueでも指令受付を代替しない。初期化と受粉の条件を分離する。monitor()->bool は一回の監視（周期実行はT06/T08）。ARM動作中は新鮮な通信状態、AGV停止・校正等の必要証拠、期限、通信ラッチを検証。正常な未接続初期状態を異常扱いしない。接続中の状態不明・通信例外・fault True/None・motion UNKNOWN、必要証拠消失、監視期限超過は動作中ならrevokeし停止要求。初期化中は手順に応じて接続前の観測不要とするが許可条件を緩めない。監視は後述のread_status_evidence()を使用し、観測のキャッシュ利用を禁止。監視の同時実行は一回に集約、期限を更新し続けない。
 request_stop(reason:str)->StopOutcome：理由非空、即座に統括revoke、停止要求を通信の優先枠へ伝える。通信処理をロック外で行う。重複要求は通信層の同一結果を共有。失敗/例外/無効戻り値/期限超過は確認不能のStopOutcomeを返し双方禁止を維持。停止確認成功でも異常解除なし。ArmManagerがIF-059の表でSTOPPED/FAULTへ変換する（T08）。SafetyManagerはArmStateを独自所有しない。
 ## 監視期限と後工程
 モックの有限正期限を注入し単調時計で管理。期限切れを受付時に拒否し、監視実行時にも検出。監視周期・OSスケジューリング・実停止応答はTBD。T05では一回監視とイベント競合を検証、T06/T08で監視起動/終了・独立期限監視・統括結合を検証。T09以前に実機停止手段、AGV通信・安全条件、設定・座標系・停止観測の適合確認と人の承認が必須。ソフトウェアは安全認証の代替ではない。
@@ -53,6 +53,22 @@ system/motion_interlock.py が上記型とMotionInterlockを所有。arm/communi
 ### releaseと完了の原子性
 releaseはブロック待機しない。券一致、終了証拠有効、受付中なし、未解消なし、隔離なし、通信workerの通常処理/結果公開が終結済みの場合のみ成功。未受付予約は同じロックで取消してFutureを拒否結果へ確定し、queueから除去（または取消済みとしてworkerが必ずスキップ）。受付中や未解消があればFalseでowner保持、必要な停止は別途revoke。完了確認のtoken解除・結果確定・active解消とreleaseは同じロックで直列化。releaseが先に成功した予約は送信不可、受付が先ならrelease不可。正常release後に新grantする際は新券のみ使用。AGV移動開始時の環境更新は同じロックで行い、旧ARM証拠・承認無効化。AGV自身の券は走行開始の原子遷移で新環境に対応する継続券へ交換し旧券を無効化、走行中の停止・完了記録はその券に対応付ける。実際のAGV指令は未実装。
 ### 監視結果の世代照合
-monitor開始時、共有ロック下でticket（またはowner NONEの状態）、generation、環境/設定revision、発行元ごとのepochとsequence、証拠台帳revision、通信session、絶対期限を不変MonitorContextとして取得。ロック外で同じticketでread_statusを実行し、戻った観測を共有ロック下で照合。全項目が開始時と一致し、現条件・期限・ラッチが有効な場合だけ採用。照会自身による正当な観測の更新は結果採用時に一回だけ行い、競合する別更新とは区別する。旧epoch/世代/環境/セッション、別更新、期限切れは正常証拠として採用しない。旧許可が正常終了してownerが変わった場合は旧監視をFalseで終了し、新ownerを古い応答だけで停止しない。現在のARM許可が継続中に有効証拠不足・異常が判明した場合はrevoke。既に異常ラッチならそのままFalse。監視同時要求は同一context・期限・結果を共有し、後続要求で延長しない。T05は一回監視、周期起動はT06/T08。
+monitor開始時、共有ロック下でticket（またはowner NONEの状態）、generation、環境/設定revision、発行元ごとのepochとsequence、証拠台帳revision、通信session、絶対期限を不変MonitorContextとして取得。ロック外で同じticketとMonitorContextを渡してread_status_evidenceを実行し、戻ったStatusEvidenceを共有ロック下で照合。具体契約は次節を正とする。全項目が開始時と一致し、現条件・期限・ラッチが有効な場合だけ採用。照会自身による正当な観測の更新は結果採用時に一回だけ行い、競合する別更新とは区別する。旧epoch/世代/環境/セッション、別更新、期限切れは正常証拠として採用しない。旧許可が正常終了してownerが変わった場合は旧監視をFalseで終了し、新ownerを古い応答だけで停止しない。現在のARM許可が継続中に有効証拠不足・異常が判明した場合はrevoke。既に異常ラッチならそのままFalse。監視同時要求は同一context・期限・結果を共有し、後続要求で延長しない。T05は一回監視、周期起動はT06/T08。
 ### 実装ゲート
 T05の仮想統合で上記API・台帳・一回性・競合を検証し、T06で上位発行器と現在姿勢の取得を接続。T04互換テストと新経路テストを分離。実機・実AGV・実機数値は未確定。
+
+## T05再レビュー追補：監視用状態観測API
+### 型・発行元
+StatusEvidence（frozen dataclass）: evidence_id:str, monitor_id:str, reservation_id:str, ticket:PermitTicket, status:DeviceStatus, session_id:str, observed_at:float, valid_until:float, source_epoch:str, source_sequence:int, environment_revision:str, policy_revision:str。IDは非空、型は厳密、時刻は有限、sequenceは非負整数（bool不可）。MonitorContextに一意monitor_id、開始時刻started_at、通信状態発行元のepoch、採用済みsequence（初期None）を明示追加。既存contextの世代・各発行元のepoch/sequence・証拠revision・session・deadlineは維持する。
+通信境界の状態観測ストリームはセッションごとに一意epochを統括へ登録する。epochの切替は共有ロックで行い旧証拠を無効化。sequenceはworkerが検証済みの新規観測ごとに厳密増加させる。発行済みsequenceと統括の採用済みsequenceは区別する。時刻はbackend Observation.observed_atをそのまま使用し、返却時刻や現在時刻で置き換えない。T04のObservation型は変更不要。epoch/sequenceは論理通信境界が付与するものであり、実機応答相関の保証ではない。
+### 内部API
+- ArmCommunication.read_status_evidence(*, ticket:PermitTicket, context:MonitorContext)->StatusEvidence。統括連携モック専用。CommandKind.READ_STATUSを使う。read_status()の既存戻り値DeviceStatus、MockPermit回帰、公開ArmManager APIは維持。監視はread_status()のフォールバック値を証拠として使用しない。
+- MotionInterlock.begin_monitor()->MonitorContext：共有ロックで開始時の全スナップショットを取得し、監視IDを登録する。接続済みARM監視のみに通信contextを発行。NONE/AGV/接続前初期化は既存の通信不要条件判定を行い、証拠を捏造しない。
+- MotionInterlock.accept_status_evidence(context,evidence)->bool：登録済みcontextと通信worker発行済みサンプルを照合し、一度だけ採用する。外部から作った未発行サンプル・別監視ID・別予約IDは禁止。発行記録は採用済み安全証拠台帳と分離し、発行だけでは証拠revision/採用済みsequenceを変えない。
+### 取得から採用まで
+1. monitorは共有ロックでcontextを作成。通信呼出しはロック外。要求作成時に明示券・contextを固定し、deadline=min(context.deadline,通信期限,必要証拠期限)。worker受付前にもcontext・券・期限を照合する。期限一致は失効。
+2. workerは同じ予約でbackend.observeを一度呼ぶ。照会開始時刻を保存。T04の検証（session一致、型、照会開始以降・未来でない・期限内の観測）を維持し、観測が無効・切断・応答なしならCommunicationError。DeviceStatusのfault/motion/pose不明は有効な形式でも正常証拠とはしない。
+3. workerは結果発行直前に共有ロック下で券・context・セッション・epoch・期限・ラッチを再検証し、StatusEvidenceを発行。valid_until=min(observed_at+モック状態鮮度上限,context.deadline,必要証拠期限)。鮮度上限は有限正のモック注入値、実機値TBD。観測時刻を更新し直さない。予約終結と結果確定は同じロック。失効・タイムアウト済みなら正常結果を発行しない。期限超過の未解消I/OはT04隔離を維持。
+4. monitorは共有ロックでaccept_status_evidenceを実行。開始contextと現状態の世代/環境/設定/セッション/全発行元epoch/採用済みsequence/証拠revisionの一致、サンプルのmonitor_id/reservation_id/発行記録/ticket一致、source_epoch一致、source_sequence>開始時採用済みsequence（Noneなら初回可）、started_at<=observed_at<=now<valid_until、now<context.deadlineをすべて検証。別監視や再利用を拒否。同一時刻でもsequenceは厳密増加。採用時のみ最新状態証拠・採用済みsequence・証拠revisionを一度更新しcontextを消費。姿勢証拠は別ストリームとし、この監視で暗黙に更新しない。
+5. 監視成功は上記照合に加えconnected=True、fault=False、motionが既知、現目的に必要な姿勢・安全条件が有効な場合のみ。異常サンプルは正常証拠として採用せず、現行ARM券が有効な監視中ならrevokeし停止要求。旧券が正常終了し別ownerになった場合は旧監視をFalseで終了し、旧サンプルだけで新ownerを失効させない。ただし受付済み通信の未解消・実際の通信異常は独立に双方禁止（releaseは未解消時に成功不可）。既ラッチの解除・期限延長は禁止。
+6. 同時monitorは同一context・絶対期限・結果を共有。失敗/終了時にcontextと未採用発行記録を無効化。遅延結果からの再発行・採用禁止。通信やFuture待機は共有ロック外。監視用APIはT05で実装・検証するが、実機ポート/停止/監視周期の保証は別ゲート。

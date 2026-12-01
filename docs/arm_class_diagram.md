@@ -1,5 +1,5 @@
-# アームクラス図 v0.4
-2026-11-30 / 設計提案。公開契約は arm_external_interface.md、動作要件は arm_operation_spec.md を参照。実機APIではない。
+# アームクラス図 v0.5
+2026-12-01 / 設計提案。公開契約は arm_external_interface.md、動作要件は arm_operation_spec.md を参照。実機APIではない。
 
 ```mermaid
 classDiagram
@@ -30,7 +30,7 @@ class Pollination {
   +generate_stroke_path(target) MotionPath
   -travel_speed : float
   +generate_path(target, current_pose) MotionPath
-  +execute(path) MotionOutcome
+  +execute(path) PollinationMotionOutcome
 }
 class ArmController {
   -standby_pose : Pose
@@ -60,7 +60,7 @@ class ArmCommunication {
   +read_status() DeviceStatus
   +send_move(segment) CommandToken
   +read_completion(token) MotionOutcome
-  +request_stop()
+  +request_stop() StopOutcome
   +disconnect()
 }
 class SafetyManager {
@@ -69,7 +69,7 @@ class SafetyManager {
   -motion_timeout_s : float
   +motion_allowed() bool
   +monitor()
-  +request_stop(reason) OperationResult
+  +request_stop(reason) StopOutcome
 }
 class Vector3 {
   +x : float
@@ -142,9 +142,9 @@ ArmController ..> MotionOutcome
 ## 内部データ契約（提案）
 - MotionPath: 開始姿勢からの移動区間の順序付き集合。MotionSegment は指令姿勢、速度、段階（TRANSFER, APPROACH, POLLEN_CONTACT, STROKE, RETREAT, STANDBY）を持つ。移動モードは設定に従う（TBD）。POLLEN_CONTACT と STROKE は複数区間を許容。一連の完了を1回と数える。
 - PathStatus: ALLOWED, UNREACHABLE, UNSAFE, UNKNOWN。UNKNOWN は許可しない。状態・通信異常ならバッチ中断、安全な幾何学的拒否ならスキップ。
-- MotionStatus: PENDING, COMPLETED, FAILED, UNKNOWN。命令受付と動作完了を区別する。CommandToken と DeviceStatus の具体的型は使用するライブラリ調査後に定義する。
-- Pollination.execute の MotionOutcome は全区間の結果に加え、接触予定区間が開始された可能性と退避完了の情報を保持する設計とする（詳細型は次工程）。
-- 安全管理は停止の窓口を一本化し、アーム制御からも利用する。通信の所有者は ArmCommunication のみ。並行監視の実装は TBD。
+- MotionStatus: PENDING, COMPLETED, FAILED, UNKNOWN。命令受付と動作完了を区別する。CommandToken と DeviceStatus の論理型は arm_models_design.md に定義する。実APIとの対応は通信詳細設計で検証する。
+- Pollination.execute の MotionOutcome は全区間の結果に加え、接触予定区間が開始された可能性と退避完了の情報を保持する設計とする（詳細型は arm_models_design.md）。
+- 安全管理は停止の窓口を一本化し、アーム制御からも利用する。通信の所有者は ArmCommunication のみ。並行監視の実装は TBD。統括の排他許可機構を注入する案はIF-051を参照。
 - ブラシ補正は従来どおり Pollination に集約。待機座標は補正済みの機器指令姿勢として設定する。二重補正禁止。
 - クラスの関連矢印は利用関係であり実行順序ではない。内部メソッド名・型は設計案、公開型は外部仕様書を正とする。
 - 花IDの生成・照合、AGV移動許可、校正、再受粉の判断はアームの範囲外。
@@ -154,3 +154,7 @@ ArmController ..> MotionOutcome
 
 ## v0.4 開発範囲
 `feature_priority.md` を参照。長期ID・40日履歴は将来要件として維持するが、今回のデモの必須完成条件ではない。優先度はチーム承認前の案。安全条件は省略不可。
+
+## v0.5 内部型の補足
+- StopOutcomeは停止要求・送信結果・物理停止確認を区別する。MotionOutcomeは区間結果。Pollination.executeは全経路の結果として PollinationMotionOutcome を返す（図の戻り型もこの型を正とする）。
+- 公開型は外部仕様書、内部型のフィールド・不変条件は arm_models_design.md を正とする。実機APIへの対応はTBD。

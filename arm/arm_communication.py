@@ -326,6 +326,7 @@ class ArmCommunication:
                     req = self._stop_request
                     if req.future.done():
                         self._stop_request = None
+                        self._cv.notify_all()
                         continue
                 else:
                     req = self._queue.popleft()
@@ -770,8 +771,8 @@ class ArmCommunication:
                 with self._cv:
                     if self.interlock is not None and self.interlock.arm_closing and result is not True:
                         raise CommunicationError("disconnect not confirmed", True)
-                    if self.clock() >= req.deadline or self._quarantined or req.future.done():
-                        raise CommunicationError("disconnect deadline expired", True)
+                    if self.clock() >= req.deadline or self._quarantined or self._shutdown_failed or req.future.done():
+                        raise CommunicationError("disconnect deadline expired or close failed", True)
                     self._connected = False
                     old_session = self._session
                     self._session = None

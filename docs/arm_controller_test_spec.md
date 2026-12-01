@@ -26,31 +26,37 @@
 | CT-21 | 期限直前/一致/超過、poll上限、停止時計 | 有限終了、期限後成功なし |
 | CT-22 | 上位期限が下位期限より短い | 実backend引数・Future待機・monitor期限へ伝播、延長なし |
 | CT-23 | 全経路事前拒否 | results空、preflight理由、submitなし |
-| CT-24 | 第2区間で新姿勢・障害・証拠変化 | 先行完了保持、後続未着手、再判定、全経路成功なし |
+| CT-24 | 全体事前ALLOWED後、第1区間完了、新しい実停止姿勢により第2区間幾何拒否、または証拠失効 | 先行完了保持、第2区間拒否記録、以後未着手、全経路成功なし。証拠失効は幾何拒否と区別し停止 |
 | CT-25 | 待機位置一致/不一致、姿勢predicate例外/非bool | 有効な一致のみ待機証拠、誤判定で成功なし |
 | CT-26 | 待機証拠のsession/ticket/environment/policy/観測時刻/期限/完了revision差異 | 登録拒否、AGV許可なし |
 | CT-27 | 待機証拠登録前後の失効・移動開始 | 原子的拒否/無効化、古いTrue再利用なし |
 | CT-28 | 正常release後の待機確認、期限到達、AGV開始、切断、revoke | 有効期間内のみTrue、I/Oなし |
 | CT-29 | 待機帰還失敗 | 既存確定区間保持、待機False、自動帰還なし |
 | CT-30 | stop確認成功/不明、未解消、隔離 | STOPPED/FAULT適切、双方禁止 |
-| CT-31 | close正常NONE/ARM、未接続、AGV owner | 安全停止確認後のみ切断、AGVには干渉しない |
-| CT-32 | closeとAGV grant競合 | 同一ロックで所有者確認・停止ラッチ、勝者のみ |
-| CT-33 | close停止不明、切断例外、worker未終了 | 成功にしない、有限終了、復旧自動化なし |
+| CT-31 | close正常NONE/現ARM券、副作用なし未接続、AGV owner、旧券/別券、未解消AGV | 許可時だけ停止確認・切断・shutdown。副作用なし未接続はbackend操作なし。拒否時owner/世代/ラッチ/キュー不変、backend停止・切断なし |
+| CT-32 | begin_arm_closeとAGV grantの両先行順序（Event/Barrier） | close先なら双方grant拒否、AGV先ならclose拒否・AGV券維持・停止通知なし。ARM券の取り直しなし |
+| CT-33 | close停止不明、未解消、隔離、切断例外、shutdown期限超過 | 停止不明では切断/shutdownなし、切断失敗ではshutdownなし。FAULT、有限終了、禁止維持、復旧自動化なし |
 | CT-34 | 既存MockPermitと既存API省略deadline | 従来の回帰結果維持 |
+| CT-35 | SegmentExecutionの厳密型/frozen、PENDING、COMPLETEDとdecision/acceptanceの不一致、幾何拒否と受理True、UNKNOWNとFAILEDの混同 | 不正組合せ拒否、ALLOWED後のFAILED/UNKNOWNは受理可能性を保持、理由必須 |
+| CT-36 | PathExecutionの厳密型/frozen、requested_count非正/bool、tuple不正、件数超過、事前拒否時結果あり、非完了後に結果追加、completedと全件完了の不一致、理由不足 | 不正型/値拒否。正常全件、事前拒否、完了済みprefix、最後の失敗、未着手中断の妥当な組合せを許容 |
+| CT-37 | shutdownの不正timeout、終了許可なし、接続あり、未解消/隔離あり、idle待機とjoinの期限、正常終了・重複終了 | 不適切な終了拒否、単一有限実時間上限、終了確認後のみ成功、終了後backendへの通常/管理I/Oなし、close_workerはfixture専用 |
+| CT-38 | close成功後再close、close拒否後の正常動作、終了失敗後の再利用 | 再close成功はI/Oなし、純粋拒否では終了済みにしない、許可後失敗は再利用禁止 |
 ## 統合テスト（実際の各モッククラスとController）
 | ID | 条件 | 期待 |
 |---|---|---|
 | CI-01 | INITIALIZE券→接続→設定PENDING/完了→待機区間→停止姿勢/状態観測→終了証拠→統括release | STANDBY、接続維持、AGV grantに必要なARM証拠成立、テストのARM終了bool直接注入禁止 |
 | CI-02 | STANDBY/POLLINATIONの各2区間、MOVING監視→完了→停止姿勢→次承認→待機帰還 | 両目的正常、各1 submit、未解消中の新MOVEなし、待機証拠からrelease |
-| CI-03 | 2区間目の幾何拒否/観測変化 | 1区間目の結果保持、後続なし、安全な拒否と異常を区別 |
+| CI-03 | (A) 固定障害物で初回全経路拒否、(B) 初回ALLOWED後、第1区間の実停止姿勢が計画と異なり第2区間再判定で幾何拒否、(C) 実行中の証拠失効 | Aはsubmitゼロ・results空。Bは第1区間完了と第2区間拒否だけを入力順に保持、後続なし。Bは固定policyのまま、試験用純粋姿勢許容判定と観測で条件成立を確認。Cは停止・異常分類。 |
 | CI-04 | 受付前/受付後/通信中のstop・revoke（Event/Barrier） | 受付前送信なし、受付後受理不明、停止優先、次区間なし |
 | CI-05 | PENDINGのまま期限到達、遅延応答 | UNKNOWN、双方禁止、遅延成功なし、有限時間 |
 | CI-06 | 通信COMPLETEDだが停止観測不成立 | 待機証拠なし、AGV grant拒否 |
 | CI-07 | 正常待機確認→release→AGV開始、旧券再使用 | 環境変更で待機無効、旧券は健全ownerに副作用なし |
 | CI-08 | 終了証拠評価/登録と失効競合 | 旧証拠の発行なし、AGV禁止 |
-| CI-09 | closeとAGV grant競合、stop不明 | AGVを誤停止しない、停止不明では切断しない |
+| CI-09 | 実interlock/workerでcloseとAGV grant両順序、正常終了、停止不明、切断失敗、終了期限超過 | AGV先なら停止・切断・shutdownなし、close先ならAGV grant拒否。停止確認→切断→shutdown順、worker終了確認。停止不明/切断失敗で後続処理なし、有限終了。 |
 | CI-10 | 正常処理と外部stopの終端公開競合 | ラッチ後のSTANDBY/COMPLETED公開なし、停止結果共有 |
 | CI-11 | 接触予定phaseの送信前拒否/受理不明/完了後異常 | acceptance情報保持、T07分類の入力が正しい |
 | CI-12 | 上位期限短縮、擬似時計停止、通信遅延 | backend期限、結果公開、有限待機を確認 |
 ## 実行・記録
-各条件の実テストメソッド対応を記録。件数合わせではなく具体条件、backendログ、token、owner、証拠、ラッチ、未解消数を検査。競合はEvent/Barrierで成立を確認、sleepだけに依存しない。有限wait/join/subprocess上限。競合含むAC/IL/SMとCIは各3回追加反復。可能な限り既存不具合の再現は修正前後で区別。CT34＋CI12=46新規仕様ID、テストメソッド数は未確定。既存210件の成功はT05過去実測。T06未実装・未実行。実機値、実AGV、物理停止、T07/T08全体の受入試験は後工程。
+各条件の実テストメソッド対応を記録。件数合わせではなく具体条件、backendログ、token、owner、証拠、ラッチ、未解消数を検査。競合はEvent/Barrierで成立を確認、sleepだけに依存しない。有限wait/join/subprocess上限。競合含むAC/IL/SMとCIは各3回追加反復。可能な限り既存不具合の再現は修正前後で区別。CT38＋CI12=50新規仕様ID、テストメソッド数は未確定。既存210件の成功はT05過去実測。T06未実装・未実行。実機値、実AGV、物理停止、T07/T08全体の受入試験は後工程。
+
+R06-01〜04対応：CT-31/32/33/37/38・CI-09でclose所有権/終了境界、CT-12/23/24・CI-03で事前拒否と途中拒否の分離、CT-35/36・CI-11で結果型を検証する。すべて設計段階・未実行。

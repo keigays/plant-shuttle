@@ -13,10 +13,10 @@ from system.motion_interlock import OperationKind
 
 
 class PollinationTests(unittest.TestCase):
-    def prepare(self, obstacles=()):
+    def prepare(self, obstacles=(), matcher=None):
         self.fx = integration.ControllerIntegrationTests()
         self.addCleanup(self.fx.doCleanups)
-        self.fx.make(obstacles=obstacles, timeout=3, max_polls=100)
+        self.fx.make(obstacles=obstacles, matcher=matcher, timeout=3, max_polls=100)
         self.policy = MockPollinationPolicy(Vector3(.5, -.5, -1), True, False,
                                              0, 0, 2, 1, 0, 1, 4, 1, 4, 2, 1)
         self.flow = Pollination(self.fx.c, self.policy)
@@ -56,6 +56,17 @@ class PollinationTests(unittest.TestCase):
         for pose in (replace(self.start, r=1), replace(self.start, z=8)):
             with self.assertRaises(ValueError):
                 self.flow.generate_path(self.target, pose)
+        self.assertEqual(self.fx.submits(), [])
+
+    def test_p03b_orientation_uses_mock_pose_predicate(self):
+        def matcher(a, b):
+            return (a.x == b.x and a.y == b.y and a.z == b.z
+                    and abs(a.r - b.r) <= .1)
+        self.prepare(matcher=matcher)
+        path = self.flow.generate_path(self.target, replace(self.start, r=.05))
+        self.assertTrue(all(step.command_pose.r == 0 for step in path.segments))
+        with self.assertRaises(ValueError):
+            self.flow.generate_path(self.target, replace(self.start, r=.2))
         self.assertEqual(self.fx.submits(), [])
 
     def test_p04_late_obstacle_blocks_entire_path(self):

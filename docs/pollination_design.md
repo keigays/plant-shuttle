@@ -32,3 +32,6 @@ PathExecution.resultsを入力区間と順に対応させる。POLLEN_CONTACTま
 | P07-07 | 異常時の幾何拒否と証拠失効がT08へ区別可能なことを検査。終了区間だけの成功で全体を完了扱いしない |
 
 参照：arm_operation_spec.md（OP-004/010/014、AT-05/10）、arm_external_interface.md（IF-005/012/031/032/045/050）、arm_models_design.md、arm_controller_design.md。T06の回帰とT07試験の実測は指定Windows環境で行う。
+
+## 実装前自己レビュー
+旧計画の姿勢流用を避け、実行入口execute(target, *, ticket)で現在姿勢をT06から取得し直して生成する。generate_pathは純粋計画用。固定工具姿勢rと現在rは一致を必須とする。結果は既存PollinationMotionOutcomeと詳細PathExecutionを内部の不変な組にし、公開ArmManager契約は維持する。送信前の設定エラー・無効券は例外で拒否。外周点数はモックで単一点、周回方向は角度増加方向を採用。実機値への転用は未承認。補間は1周3区間以上、全体の分割数に明示上限を設ける。独立レビュー未実施。

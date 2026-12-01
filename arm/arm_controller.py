@@ -96,6 +96,7 @@ class ArmController:
         self.issuer = SegmentAuthorizationIssuer(interlock, workspace)
         self._gate = Lock()
         self._closed = False
+        self._close_failed = False
         self._stop = Event()
         self._wait = wait_interval
 
@@ -232,4 +233,35 @@ class ArmController:
         return self.interlock.standby_confirmed()
 
     def close(self, *, ticket=None):
-        return OperationResult(False,ArmState.FAULT,"close lifecycle API pending")
+        if not self._gate.acquire(False):
+            return OperationResult(False, ArmState.BUSY, "controller busy")
+        try:
+            if self._closed:
+                return OperationResult(True, ArmState.DISCONNECTED)
+            if self._close_failed:
+                return OperationResult(False, ArmState.FAULT, "previous authorized close failed")
+            if not self.interlock.begin_arm_close(ticket=ticket):
+                # Pure refusal: do not revoke, stop, or mark this controller closed.
+                return OperationResult(False, ArmState.READY, "close ownership refused")
+            self._stop.set()
+            try:
+                if not self.communication.close_without_stop_allowed():
+                    stop = self.safety.request_close_stop()
+                    if stop.confirmation is not StopConfirmation.CONFIRMED:
+                        raise CommunicationError(stop.reason or "stop not confirmed", True)
+                    if not self.communication.wait_until_idle(self.communication.deadlines.communication):
+                        raise CommunicationError("worker not idle after stop", True)
+                    with self.interlock.sync_lock:
+                        snap = self.interlock.snapshot()
+                        if (snap.unresolved or snap.accepted or snap.reservations or
+                                self.communication.quarantined or self.communication.active_command is not None):
+                            raise CommunicationError("unresolved work after stop", True)
+                    self.communication.disconnect()
+                self.communication.shutdown(timeout=self.policy.operation_timeout)
+            except Exception as exc:
+                self._close_failed = True
+                return OperationResult(False, ArmState.FAULT, str(exc) or "authorized close failed")
+            self._closed = True
+            return OperationResult(True, ArmState.DISCONNECTED)
+        finally:
+            self._gate.release()

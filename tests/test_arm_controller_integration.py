@@ -1,0 +1,388 @@
+"""Integrated controller tests using actual mock worker and interlock."""
+import unittest
+from dataclasses import replace
+from threading import Event, Thread
+from time import monotonic
+from unittest.mock import patch
+
+from arm.arm_controller import ArmController, ControllerPolicy
+from arm.arm_communication import ArmCommunication, Deadlines
+from arm.communication_backend import CommunicationError, Evidence, Observation, MockPermit
+from arm.mock_communication import ManualClock, MockCommunication
+from arm.models import (Pose, Vector3, MotionPath, MotionSegment, MotionPhase, PathStatus,
+                        MotionStatus, DeviceMotion, DeviceStatus, ArmState, CommandToken)
+from arm.safety_manager import SafetyManager, SafetyPolicy
+from arm.workspace import WorkspaceChecker, WorkspacePolicy, WorkspaceLimits, AxisRange, AABB
+from system.motion_interlock import MotionInterlock, OperationKind, MotionOwner, TimedEvidence
+
+
+class ControllerIntegrationTests(unittest.TestCase):
+    def make(self, *, start=Pose(0,0,0,0), obstacles=(), matcher=None, timeout=1.0,
+             max_polls=20, wait=None):
+        self.clock=ManualClock(1)
+        self.i=MotionInterlock(clock=self.clock,status_ttl=3)
+        self.b=MockCommunication(self.clock)
+        self.b.pose=start
+        self.b.independently_stopped=True
+        self.com=ArmCommunication(self.b,interlock=self.i,clock=self.clock,
+            deadlines=Deadlines(.5,2,.5),pose_matches=matcher or (lambda a,b:a==b))
+        self.addCleanup(self.com.close_worker,timeout=2)
+        self.s=SafetyManager(self.i,self.com,clock=self.clock,policy=SafetyPolicy(.5))
+        limits=WorkspaceLimits(AxisRange(-10,10),AxisRange(-10,10),AxisRange(-10,10),AxisRange(-180,180))
+        self.w=WorkspaceChecker(WorkspacePolicy(limits,obstacles,0,5,tuple(MotionPhase),self.i.policy_revision))
+        self.policy=ControllerPolicy(True,Pose(0,0,0,0),1,timeout,.01,.3,max_polls)
+        self.c=ArmController(self.com,self.w,self.s,self.i,policy=self.policy,clock=self.clock,wait_interval=wait)
+        for name in set(self.i.COMMON+self.i.PURPOSE[OperationKind.STANDBY]+self.i.PURPOSE[OperationKind.POLLINATION]):
+            self.i.update_evidence(name,TimedEvidence(True,0,100,self.i.environment_revision,"system"))
+        self.assertEqual(self.b.log,[])
+        self.assertIs(self.i.owner,MotionOwner.NONE)
+
+    def segment(self,x,y=0,phase=MotionPhase.TRANSFER):
+        return MotionSegment(Pose(x,y,0,0),1,phase)
+
+    def scripted_command(self, *, pending=False, terminal=MotionStatus.COMPLETED, actual=None, moving_after=False):
+        def submit(token,segment,deadline):
+            self.b.command_status[token]=MotionStatus.PENDING
+            self.b.motion=DeviceMotion.MOVING if segment is not None else DeviceMotion.STOPPED
+            return True
+        self.b.script("submit",submit)
+        if pending:
+            self.b.script("completion",lambda token,deadline: Evidence(token,self.clock(),MotionStatus.PENDING))
+        def complete(token,deadline):
+            submits=[entry for entry in self.b.log if entry[0]=="submit"]
+            segment=submits[-1][2][1]
+            if segment is not None and terminal is MotionStatus.COMPLETED:
+                self.b.pose=actual if actual is not None else segment.command_pose
+                self.b.motion=DeviceMotion.MOVING if moving_after else DeviceMotion.STOPPED
+            return Evidence(token,self.clock(),terminal)
+        self.b.script("completion",complete)
+
+    def ops(self):
+        return [x[0] for x in self.b.log]
+
+    def submits(self):
+        return [x[2] for x in self.b.log if x[0]=="submit"]
+
+    def initialize(self, *, release=True, pending=False):
+        ticket=self.i.grant_arm(OperationKind.INITIALIZE)
+        self.assertIsNotNone(ticket)
+        self.scripted_command(pending=pending)
+        if self.b.pose != self.policy.standby_pose:
+            self.scripted_command(pending=pending)
+        r=self.c.initialize(ticket=ticket)
+        self.assertTrue(r.ok,r.reason)
+        self.assertIs(r.state,ArmState.STANDBY)
+        self.assertTrue(self.c.is_standby_confirmed())
+        if release:
+            self.assertTrue(self.i.release(ticket))
+        return ticket
+
+    def grant(self,kind=OperationKind.POLLINATION):
+        self.initialize()
+        ticket=self.i.grant_arm(kind)
+        self.assertIsNotNone(ticket)
+        return ticket
+
+    def test_CT01_CT03_construction_validation(self):
+        self.make()
+        self.assertEqual(self.ops(),[])
+        for kwargs in ({"clock":ManualClock(1)},{"policy":None},{"interlock":MotionInterlock(clock=self.clock)},
+                       {"workspace":WorkspaceChecker(None)},
+                       {"workspace":WorkspaceChecker(replace(self.w.policy,revision="other"))}):
+            args=dict(communication=self.com,workspace=self.w,safety=self.s,interlock=self.i,
+                      policy=self.policy,clock=self.clock)
+            args.update(kwargs)
+            with self.assertRaises((TypeError,ValueError,RuntimeError)): ArmController(**args)
+        legacy=ArmCommunication(MockCommunication(self.clock),permit=MockPermit(),clock=self.clock,
+            deadlines=Deadlines(.5,2,.5),pose_matches=lambda a,b:a==b)
+        self.addCleanup(legacy.close_worker,timeout=2)
+        with self.assertRaises(ValueError):
+            ArmController(legacy,self.w,self.s,self.i,policy=self.policy,clock=self.clock)
+        self.assertEqual(self.ops(),[])
+
+    def test_CI01_CT06_CT10_initialization_setting_and_standby(self):
+        self.make(start=Pose(1,0,0,0))
+        t=self.initialize(release=False,pending=True)
+        commands=self.submits()
+        self.assertEqual(len(commands),2)
+        self.assertIsNone(commands[0][1])
+        self.assertIs(commands[1][1].phase,MotionPhase.STANDBY)
+        polls=[x[2][0] for x in self.b.log if x[0]=="completion"]
+        self.assertEqual(polls,[commands[0][0]]*2+[commands[1][0]]*2)
+        log=list(self.b.log)
+        self.assertFalse(self.c.initialize(ticket=t).ok)
+        self.assertEqual(self.b.log,log)
+        self.assertTrue(self.i.release(t))
+        self.assertTrue(self.c.is_standby_confirmed())
+        self.assertTrue(self.i.connected)
+
+    def test_CI02_both_operation_kinds_and_ordered_two_segments(self):
+        for kind in (OperationKind.STANDBY,OperationKind.POLLINATION):
+            with self.subTest(kind=kind):
+                self.make()
+                t=self.grant(kind)
+                a,b=self.segment(1),self.segment(2,phase=MotionPhase.POLLEN_CONTACT)
+                self.scripted_command(pending=True)
+                self.scripted_command(pending=True)
+                r=self.c.execute_path(MotionPath((a,b)),ticket=t)
+                self.assertTrue(r.completed,r.reason)
+                self.assertEqual(len(r.results),2)
+                self.assertTrue(all(x.acceptance_may_have_occurred for x in r.results))
+                self.assertEqual([x[1] for x in self.submits()[1:]],[a,b])
+                self.scripted_command()
+                standby=self.c.move_to_standby(ticket=t)
+                self.assertTrue(standby.ok,standby.reason)
+                self.assertTrue(self.i.release(t))
+
+    def test_CT04_stale_missing_and_wrong_purpose_no_io(self):
+        self.make()
+        old=self.initialize()
+        t=self.i.grant_arm(OperationKind.POLLINATION)
+        log=list(self.b.log)
+        for wrong in (None,old,replace(t,ticket_id="other")):
+            self.assertFalse(self.c.move_to(self.segment(1),ticket=wrong).acceptance_may_have_occurred)
+            self.assertFalse(self.c.move_to_standby(ticket=wrong).ok)
+            with self.assertRaises(CommunicationError): self.c.get_pose(ticket=wrong)
+        self.assertFalse(self.c.initialize(ticket=t).ok)
+        self.assertEqual(self.b.log,log)
+        self.assertEqual(self.i.current_ticket(),t)
+        self.assertIsNone(self.i.fault_reason)
+
+    def test_CT07_connect_false_exception_and_unknown(self):
+        for response in (False,None,RuntimeError("injected")):
+            with self.subTest(response=response):
+                self.make()
+                t=self.i.grant_arm(OperationKind.INITIALIZE)
+                self.b.script("connect",response)
+                r=self.c.initialize(ticket=t)
+                self.assertFalse(r.ok)
+                self.assertTrue(r.reason)
+                self.assertEqual(self.ops().count("connect"),1)
+                self.assertNotIn("submit",self.ops())
+                self.assertIsNotNone(self.i.fault_reason)
+
+    def test_CT08_missing_position_reference(self):
+        self.make()
+        self.i.set_evidence_epoch("position_reference","new")
+        t=self.i.grant_arm(OperationKind.INITIALIZE)
+        r=self.c.initialize(ticket=t)
+        self.assertFalse(r.ok)
+        self.assertNotIn("connect",self.ops())
+        self.assertNotIn("submit",self.ops())
+        self.assertIsNotNone(self.i.fault_reason)
+
+    def test_CT09_setting_failed_unknown(self):
+        for status in (MotionStatus.FAILED,MotionStatus.UNKNOWN):
+            with self.subTest(status=status):
+                self.make()
+                t=self.i.grant_arm(OperationKind.INITIALIZE)
+                self.scripted_command(terminal=status)
+                r=self.c.initialize(ticket=t)
+                self.assertFalse(r.ok)
+                self.assertEqual(len(self.submits()),1)
+                self.assertIsNone(self.submits()[0][1])
+                self.assertIn("stop",self.ops())
+
+    def test_CT11_get_pose_and_moving_rejection(self):
+        self.make()
+        t=self.grant()
+        self.assertEqual(self.c.get_pose(ticket=t),Pose(0,0,0,0))
+        self.b.motion=DeviceMotion.MOVING
+        with self.assertRaises(CommunicationError): self.c.get_pose(ticket=t)
+        self.assertIsNotNone(self.i.fault_reason)
+
+    def test_CI03A_CT12_CT13_CT23_fixed_preflight_rejection(self):
+        box=AABB(Vector3(2,-.2,-.2),Vector3(3,.2,.2))
+        self.make(obstacles=(box,))
+        t=self.grant()
+        path=MotionPath((self.segment(1),self.segment(4)))
+        before=len(self.submits())
+        self.assertIs(self.c.check_path(path,ticket=t).status,PathStatus.UNSAFE)
+        r=self.c.execute_path(path,ticket=t)
+        self.assertIs(r.preflight.status,PathStatus.UNSAFE)
+        self.assertEqual(r.results,())
+        single=self.c.move_to(self.segment(11),ticket=t)
+        self.assertIs(single.decision.status,PathStatus.UNREACHABLE)
+        self.assertIs(single.outcome.status,MotionStatus.FAILED)
+        self.assertFalse(single.acceptance_may_have_occurred)
+        self.assertEqual(len(self.submits()),before)
+        self.assertIsNone(self.i.fault_reason)
+
+    def test_CI03B_CT24_actual_pose_changes_second_segment_geometry(self):
+        box=AABB(Vector3(1.8,.8,-.2),Vector3(2.2,1.2,.2))
+        def matcher(a,b):
+            return abs(a.x-b.x)<=.01 and abs(a.y-b.y)<=2 and a.z==b.z and a.r==b.r
+        self.make(obstacles=(box,),matcher=matcher)
+        t=self.grant()
+        a,b,c=self.segment(1),self.segment(3),self.segment(4)
+        self.scripted_command(actual=Pose(1,2,0,0))
+        r=self.c.execute_path(MotionPath((a,b,c)),ticket=t)
+        self.assertIs(r.preflight.status,PathStatus.ALLOWED)
+        self.assertFalse(r.completed)
+        self.assertEqual(len(r.results),2)
+        self.assertIs(r.results[0].outcome.status,MotionStatus.COMPLETED)
+        self.assertIs(r.results[1].decision.status,PathStatus.UNSAFE)
+        self.assertFalse(r.results[1].acceptance_may_have_occurred)
+        self.assertEqual([x[1] for x in self.submits()[1:]],[a])
+
+    def test_CT14_unknown_workspace_and_authorization_refusal(self):
+        for mode in ("unknown","auth"):
+            with self.subTest(mode=mode):
+                self.make()
+                t=self.grant()
+                before=len(self.submits())
+                if mode=="unknown":
+                    self.b.pose=Pose(11,0,0,0)
+                    r=self.c.move_to(self.segment(1),ticket=t)
+                else:
+                    with patch.object(self.c.issuer,"issue",return_value=None):
+                        r=self.c.move_to(self.segment(1),ticket=t)
+                self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+                self.assertFalse(r.acceptance_may_have_occurred)
+                self.assertEqual(len(self.submits()),before)
+                self.assertIsNotNone(self.i.fault_reason)
+
+    def test_CT19_CI11_rejected_vs_uncertain_submit(self):
+        for response,accepted in ((False,False),(None,True),(RuntimeError("wire error"),True)):
+            with self.subTest(response=response):
+                self.make()
+                t=self.grant()
+                self.b.script("submit",response)
+                r=self.c.move_to(self.segment(1,phase=MotionPhase.POLLEN_CONTACT),ticket=t)
+                self.assertIs(r.decision.status,PathStatus.ALLOWED)
+                self.assertIs(r.acceptance_may_have_occurred,accepted)
+                self.assertIs(r.outcome.status,MotionStatus.UNKNOWN if accepted else MotionStatus.FAILED)
+                self.assertIsNotNone(self.i.fault_reason)
+
+    def test_CT20_terminal_failure_preserves_prefix(self):
+        self.make()
+        t=self.grant()
+        self.scripted_command()
+        self.scripted_command(terminal=MotionStatus.FAILED)
+        r=self.c.execute_path(MotionPath((self.segment(1),self.segment(2),self.segment(3))),ticket=t)
+        self.assertFalse(r.completed)
+        self.assertEqual(len(r.results),2)
+        self.assertIs(r.results[0].outcome.status,MotionStatus.COMPLETED)
+        self.assertIs(r.results[1].outcome.status,MotionStatus.FAILED)
+        self.assertTrue(r.results[1].acceptance_may_have_occurred)
+        self.assertEqual(len(self.submits()),3)
+
+    def test_CI06_CT18_completed_but_still_moving(self):
+        self.make()
+        t=self.grant()
+        self.scripted_command(moving_after=True)
+        r=self.c.execute_path(MotionPath((self.segment(1),self.segment(2))),ticket=t)
+        self.assertFalse(r.completed)
+        self.assertEqual(len(r.results),1)
+        self.assertIs(r.results[0].outcome.status,MotionStatus.UNKNOWN)
+        self.assertTrue(r.results[0].acceptance_may_have_occurred)
+        self.assertFalse(self.c.is_standby_confirmed())
+        self.assertIsNone(self.i.grant_agv())
+
+    def test_CT21_poll_budget_stops_pending(self):
+        self.make(max_polls=3)
+        t=self.grant()
+        r=self.c.move_to(self.segment(1),ticket=t)
+        self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+        self.assertTrue(r.acceptance_may_have_occurred)
+        self.assertEqual(len(self.submits()),2)
+        token=self.submits()[-1][0]
+        self.assertEqual([x[2][0] for x in self.b.log if x[0]=="completion"].count(token),3)
+
+    def test_CI12_short_deadline_caps_backend_and_real_wait(self):
+        self.make(timeout=.08)
+        t=self.grant()
+        entered,resume=Event(),Event()
+        def blocked(token,segment,deadline):
+            entered.set()
+            if not resume.wait(1):
+                raise RuntimeError("test gate timeout")
+            return True
+        self.b.script("submit",blocked)
+        start=monotonic()
+        try:
+            r=self.c.move_to(self.segment(1),ticket=t)
+            self.assertTrue(entered.is_set())
+            self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+            self.assertTrue(r.acceptance_may_have_occurred)
+            self.assertLess(monotonic()-start,1.5)
+            self.assertLessEqual(self.submits()[-1][-1],1.08)
+            self.assertTrue(self.com.quarantined)
+        finally:
+            resume.set()
+        self.assertTrue(self.com.wait_until_idle(1))
+        self.assertFalse(self.c.is_standby_confirmed())
+
+    def test_CI04_CT05_stop_while_submit_and_competing_operation(self):
+        self.make()
+        t=self.grant()
+        entered,resume=Event(),Event()
+        def submit(token,segment,deadline):
+            entered.set()
+            if not resume.wait(1): raise RuntimeError("test gate timeout")
+            return True
+        self.b.script("submit",submit)
+        results=[]
+        worker=Thread(target=lambda:results.append(self.c.execute_path(MotionPath((self.segment(1),self.segment(2))),ticket=t)))
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(.4))
+            refused=self.c.move_to(self.segment(3),ticket=t)
+            self.assertFalse(refused.acceptance_may_have_occurred)
+            self.i.revoke("external stop")
+        finally:
+            resume.set()
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(results),1)
+        self.assertFalse(results[0].completed)
+        self.assertEqual(len(results[0].results),1)
+        self.assertTrue(results[0].results[0].acceptance_may_have_occurred)
+        self.assertEqual(len(self.submits()),2)
+        self.assertIn("stop",self.ops())
+
+    def test_CI07_standby_release_agv_and_stale_arm(self):
+        self.make()
+        old=self.initialize()
+        for name in self.i.AGV_REQUIRED:
+            if not name.startswith("arm_"):
+                self.i.set_evidence_epoch(name,"agv")
+                self.i.update_evidence(name,TimedEvidence(True,0,100,self.i.environment_revision,"agv"))
+        t=self.i.grant_agv()
+        self.assertIsNotNone(t)
+        token=CommandToken("agv",1)
+        reservation=self.i.reserve_agv_start(t,deadline=self.clock()+.1,command_token=token)
+        self.assertIsNotNone(reservation)
+        self.assertTrue(self.i.accept_agv_start(reservation))
+        env=f"{self.i.environment_revision}:{self.i.generation+1}"
+        evidence={n:TimedEvidence(True,self.clock(),self.clock()+1,env,self.i._evidence_epochs.get(n,"agv"))
+                  for n in self.i.AGV_CONTINUATION_REQUIRED}
+        continued=self.i.start_agv_motion(t,reservation,token,continuation_evidence=evidence)
+        self.assertIsNotNone(continued)
+        self.assertFalse(self.c.is_standby_confirmed())
+        log=list(self.b.log)
+        self.assertFalse(self.c.move_to_standby(ticket=old).ok)
+        self.assertFalse(self.c.move_to_standby(ticket=continued).ok)
+        self.assertEqual(self.i.current_ticket(),continued)
+        self.assertEqual(self.b.log,log)
+
+    def test_CT29_CT30_standby_failure_stop_result_mapping(self):
+        for confirmed in (True,False):
+            with self.subTest(confirmed=confirmed):
+                self.make()
+                t=self.grant()
+                self.scripted_command()
+                done=self.c.move_to(self.segment(1),ticket=t)
+                self.assertIs(done.outcome.status,MotionStatus.COMPLETED)
+                self.b.independently_stopped=confirmed
+                self.b.script("submit",False)
+                r=self.c.move_to_standby(ticket=t)
+                self.assertFalse(r.ok)
+                self.assertIs(r.state,ArmState.STOPPED if confirmed else ArmState.FAULT)
+                self.assertFalse(self.c.is_standby_confirmed())
+                self.assertEqual(len(self.submits()),3)
+                self.assertIsNone(self.i.grant_agv())
+
+
+if __name__=="__main__":
+    unittest.main()

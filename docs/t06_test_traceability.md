@@ -1,0 +1,67 @@
+# T06 仕様・試験対応表（Dレビュー時点）
+
+対象コード：7947a195c7af3e797c6b71459bbb872e52a7d464。仕様は arm_controller_test_spec.md のCT38＋CI12。以前の68fea85で271件実測成功。D01〜12追加後の283件は未実測。対応は静的に試験内容を照合した結果であり、合格・網羅完了を意味しない。
+
+略号：I=tests/test_arm_controller_integration.py、M=tests/test_arm_controller.py、A=tests/test_t06_standby_evidence.py、B=tests/test_t06_close.py、AC=tests/test_arm_communication.py、MC=tests/test_mock_communication.py、WS=tests/test_workspace.py、IL=tests/test_motion_interlock.py、SM=tests/test_safety_manager.py、R05=tests/test_t05_review_regressions.py。IDはtest_以降のメソッド名の識別部分。番号範囲は該当suite内。
+
+| 仕様 | 対応試験 | 確認条件 | 静的判定 |
+|---|---|---|---|
+| CT-01 | I:CT01_CT03; WS01 | 構築無I/O・grantなし。import単独はWSで補助 | 部分: Controller単独importの隔離試験なし |
+| CT-02 | M:CT02; I:CT01_CT03 | 不正値・型・policy欠落・実機mode | 対応 |
+| CT-03 | I:CT01_CT03; SM:T05_integrated_mode; WS27; R05-02 | 依存不一致・legacy・policy差異 | 部分: 同一revision別policyのController構築単独ケース未確認 |
+| CT-04 | I:CT04; CI07; D02 | 無券・旧券・AGV券・目的違い、owner保持 | 対応 |
+| CT-05 | I:CI04_CT05; B16; SM15 | 同時通常操作拒否、停止割込み | 対応 |
+| CT-06 | I:CI01_CT06_CT10 | 設定同一tokenのpending/完了→待機 | 対応 |
+| CT-07 | I:CT07 | 接続False/None/例外、再試行なし | 対応 |
+| CT-08 | I:CT08 | 位置基準なし、接続・移動なし | 部分: 経路証拠単独欠落未確認 |
+| CT-09 | I:CT09; D05 | 設定失敗・不明・期限切れ | 対応 |
+| CT-10 | I:CI01_CT06_CT10 | 再接続なし | 対応 |
+| CT-11 | I:CT11; D03 | 正常・MOVING・fault・None・切断 | 対応 |
+| CT-12 | I:CI03A_CT12_CT13_CT23; D07; WS09 | 後半障害物・範囲外・不明 | 部分: check_path範囲外分類単独はWS/move_toで補助 |
+| CT-13 | I:CI03A_CT12_CT13_CT23 | 幾何拒否、未受理、ラッチなし | 対応 |
+| CT-14 | I:CT14; D07; D11; CI03C | 不明・承認拒否・期限失効 | 対応 |
+| CT-15 | I:CT15_CI04; WS27; IL25-28,34; R05-02 | 世代・姿勢・policy・環境変化の拒否 | 部分: Controllerで全変化を個別注入していない |
+| CT-16 | I:CI02; CT21; D06; CI01 | 逐次送信、同一token、poll上限 | 対応 |
+| CT-17 | I:CI02; CI01; CT29_CT30 | 完了・停止・受理True | 対応 |
+| CT-18 | I:CI06_CT18; D10; AC; R05-02 | 完了後MOVING、姿勢不正・faultは下位試験で補助 | 部分: 完了後fault/不一致をControllerで個別確認不足 |
+| CT-19 | I:CT19_CI11; D01; CT15_CI04 | 明確拒否・受理不明・受付後flag競合 | 対応 |
+| CT-20 | I:CT20; D12; CT21; CI12 | token後失敗・例外・不明、suffix禁止 | 対応 |
+| CT-21 | I:CT21; D04; D05; D09; CI12 | 期限境界・停止時計・poll上限 | 対応 |
+| CT-22 | I:CI12; D04; SM24; R05-08 | backend期限・Future・monitor | 対応 |
+| CT-23 | I:CI03A_CT12_CT13_CT23 | 事前拒否・空results・送信なし | 対応 |
+| CT-24 | I:CI03B_CT24; CI03C; D12 | 実姿勢による途中拒否・失効・完了保持 | 対応 |
+| CT-25 | A03; I:D08; CI01 | 姿勢不一致・predicate例外/非bool | 対応 |
+| CT-26 | A04,A05,A08,A10,A14,A15 | session/ticket/env/policy/時刻/期限/完了revision | 対応 |
+| CT-27 | A06,A07,A12,A13; I:CI08 | 登録競合・移動無効化・再利用禁止 | 対応 |
+| CT-28 | A01,A06,A08,A09,A12; I:CI07 | release・期限・AGV開始・切断・revoke | 対応 |
+| CT-29 | I:CT29_CT30; CT20 | 帰還失敗・確定結果保持 | 対応 |
+| CT-30 | I:CT29_CT30; B07,B17,B18; SM12-15 | 停止確認・隔離・台帳 | 対応 |
+| CT-31 | B01-05,B15,B18,B19 | 所有者条件・未解消AGV・正常終了 | 対応 |
+| CT-32 | B05,B06 | AGV先とclose先、close先Event | 部分: AGV先は順序確定の逐次試験 |
+| CT-33 | B07-09,B12,B13,B15,B17,B19 | 停止不明・切断異常・期限・隔離 | 対応 |
+| CT-34 | AC38件; MC6件; IL37件; SM44件 | 既存API回帰 | 対応 |
+| CT-35 | M:CT35 | 型・frozen・終端組合せ | 対応 |
+| CT-36 | M:CT36 | 型・frozen・prefix・件数・理由 | 対応 |
+| CT-37 | B01,B02,B10-14,B17,B18 | shutdown条件、join異常、待機期限、再利用 | 部分: 正常処理待機とjoinの合計期限を直接計測する試験なし |
+| CT-38 | B01,B02,B04,B07,B08,B14,B16 | 再close・純粋拒否・失敗後再利用 | 対応 |
+| CI-01 | I:CI01_CT06_CT10; CI07; A02 | 接続設定待機release・AGV条件 | 対応 |
+| CI-02 | I:CI02; D06 | 両目的2区間・逐次・待機帰還 | 対応 |
+| CI-03 | I:CI03A,CI03B,CI03C | 固定障害物・実姿勢変化・失効 | 対応 |
+| CI-04 | I:CI04_CT05; CT15_CI04; D01; SM:T05_integrated_revoke | 受付前/後・通信中の競合、停止優先 | 対応 |
+| CI-05 | I:D04; D09; CI12; CT21 | pending期限・遅延submit・有限終了 | 部分: 遅延completion応答のEvent試験は下位ACで補助 |
+| CI-06 | I:CI06_CT18; D10 | 完了後停止不能・待機証拠なし | 対応 |
+| CI-07 | I:CI07; A12; D02 | AGV開始後無効化・旧券拒否 | 対応 |
+| CI-08 | I:CI08; A06 | 登録前とpredicate中の競合 | 対応 |
+| CI-09 | B01-19 | 正常終了・両順序・異常・期限 | 対応 |
+| CI-10 | I:CI10; CI08; SM15 | 公開競合・停止共有 | 部分: Controller終端公開と複数停止要求を同時に再現する統合ケースなし |
+| CI-11 | I:CT19_CI11; D01; D10; CT15_CI04 | 接触phaseの受理可能性 | 対応 |
+| CI-12 | I:CI12; D04; D09; SM:R05_06 | 上位期限・停止時計・遅延応答 | 対応 |
+
+## レビュー指摘
+- R06-D01 重要：accept_commandの台帳登録とworkerのaccepted flag設定の間の期限超過で受理可能性がFalseになる競合。共有台帳照会で修正。D01でEventにより再現予定。
+- R06-D02 重要：旧要求の期限超過が新ownerを失効させる経路。所有者と受付台帳の照合を先行。D02は合成済み旧要求による境界単体試験で、実workerのrelease競合はR05-07等で補助する。修正後未実測。
+- 上記以外の指摘の不存在は保証しない。部分判定の行は追加試験又は理由付き範囲確認が必要。独立AIレビューなし。
+- T08のAGV終了証拠再取得、実機の物理停止・工具/リンク掃引・安全値は対象外。
+
+## 実行ゲート
+指定Anaconda Python 3.14.10で11ファイルを明示実行。予定283件。追加反復はAC38/IL37/SM44/I35を各3回、計462件、合計745件予定。各実行のRan/OK/ExitCode、環境、HEADを確認。テスト失敗・不足条件が残る間はT06完了保留。実機・main直接変更・PRマージ禁止。

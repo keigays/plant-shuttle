@@ -1,6 +1,6 @@
 # T06 仕様・試験対応表
 
-実測対象：`fb5e879a3d1b7868ccef775e3b14f0c5bda136e9`。CT38＋CI12の50仕様を照合。全回帰294件、追加反復552件は実測成功。表の判定は対象コミットの試験内容と実測に基づく自己レビュー。CI-02の強化差分（`687d58f788ce77f2408e94fc05b193431b444d1a`）は未実測。独立レビュー未実施。
+最新実測対象：`888edfc2547d3baeff3f3bc2fd9a39c59bf4422d`。CT38＋CI12の全50仕様を照合。全回帰294件・追加反復552件が成功。表は対応試験と実測に基づく自己レビュー。独立レビュー未実施。
 
 略号：I=tests/test_arm_controller_integration.py、M=tests/test_arm_controller.py、A=tests/test_t06_standby_evidence.py、B=tests/test_t06_close.py、AC=tests/test_arm_communication.py、MC=tests/test_mock_communication.py、WS=tests/test_workspace.py、IL=tests/test_motion_interlock.py、SM=tests/test_safety_manager.py、R05=tests/test_t05_review_regressions.py。IDはtest_以降のメソッド名の識別部分。番号範囲は該当suite内。
 
@@ -45,7 +45,7 @@
 | CT-37 |B01,B02,B10-14,B17,B18; B21 |shutdown条件、join異常、待機期限、再利用、開始済み切断待機後のjoin残時間 | 補完試験実測成功 |
 | CT-38 | B01,B02,B04,B07,B08,B14,B16 | 再close・純粋拒否・失敗後再利用 | 対応 |
 | CI-01 | I:CI01_CT06_CT10; CI07; A02 | 接続設定待機release・AGV条件 | 対応 |
-| CI-02 | I:CI02; D06 | 両目的2区間・逐次・待機帰還は実測成功。区間別のMOVING・停止姿勢・完了照会token順を追加検査 | 強化後は未実測 |
+| CI-02 | I:CI02; D06 | 両目的2区間・逐次・待機帰還は実測成功。区間別のMOVING・停止姿勢・完了照会token順を追加検査 | 強化後も実測成功 |
 | CI-03 | I:CI03A,CI03B,CI03C | 固定障害物・実姿勢変化・失効 | 対応 |
 | CI-04 | I:CI04_CT05; CT15_CI04; D01; SM:T05_integrated_revoke | 受付前/後・通信中の競合、停止優先 | 対応 |
 | CI-05 |I:D04; D09; CI12; CT21; I:D19 |pending期限・遅延submit・有限終了、遅延completion応答 | 補完試験実測成功 |
@@ -71,3 +71,6 @@
 
 ## T06-D 補完後の実測と最終自己レビュー（2026-12-02）
 `fb5e879a3d1b7868ccef775e3b14f0c5bda136e9` は指定環境で全回帰294件、追加反復552件、計846件成功（26実行すべてOK / ExitCode 0）。D13〜21・B20〜21の11試験が個別に成功。CT-01〜38・CI-01〜12の50行をテスト内容と照合した。CI-02は両目的の正常完了と送信順を既存テストで確認済みだが、区間ごとのMOVING観測、次区間送信前の停止姿勢観測、完了照会のtoken順を直接検査するため、既存CI-02にアサーションを追加した（`687d58f788ce77f2408e94fc05b193431b444d1a`、製品コード変更なし）。強化後の試験は未実行。独立レビューは未実施。T06-Dは指定環境の再回帰・再反復確認まで保留。T08のAGV終了証拠再取得と実機検証は後工程。
+
+## T06-D 再実測・モック検証完了（2026-12-02）
+実測対象 `888edfc2547d3baeff3f3bc2fd9a39c59bf4422d`。ユーザー提供のPowerShellログでWindowsの指定Anaconda環境 `plant-shuttle` の `sys.executable` とPython 3.14.10、対象HEADを確認。全回帰294件・追加反復552件、計846件成功。26実行すべてOK / ExitCode 0。強化後のCI-02は全回帰で個別にok、Controller統合44件の3回反復も成功。CT-01〜38・CI-01〜12の全50仕様について、対応試験の照合とモック実測によるT06-Dを完了と判定。独立レビュー未実施。実機検証とT08のAGV終了証拠再取得は後工程。

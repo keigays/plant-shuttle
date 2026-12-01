@@ -163,3 +163,6 @@ T01追補：ArmManagerが花別終端結果・StopOutcomeからOperationResult�
 
 ## T05詳細設計への参照
 WorkspaceCheckerの判定契約は workspace_design.md、SafetyManagerと統括所有のMotionInterlockは safety_manager_design.md を参照。既存公開ArmManager APIを維持。T04通信境界への明示券・予約連携の具体APIはレビューで確定する設計案。実機通信方式・実機判定器は別ゲート。
+
+## T06内部詳細設計案
+arm_controller_design.md を参照。公開ArmManager APIは変更せず、内部Controllerは明示ticketを受け、move_toの詳細戻り型SegmentExecutionとexecute_pathのPathExecutionを提案（受理可能性・幾何拒否・部分結果を保持）。既存通信/監視/排他を再利用。T06設計レビュー後に内部型・境界追補を確定する。

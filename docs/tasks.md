@@ -69,3 +69,6 @@ T05 PR #6マージ済み（feff1d6）。T06はArmControllerによる初期化、
 
 ## T06レビュー対応ゲート
 R06-01〜04：begin_arm_close、shutdown、CI-03の条件分離、SegmentExecution/PathExecution不変条件を追補。CT-35〜38追加、CT38＋CI12＝50仕様ID。既存210件回帰は未実施。限定再レビュー、設計マージと実装は別承認。ローカルGit書込み権限の問題は実装開始前に確認。
+
+## T06設計合格・実装ゲート
+1a286cbの限定再レビューでR06-01〜04解消、重大・重要0。shutdownの即時拒否/終了処理待機条件を追補。人の承認によりPR #7マージ後feature/t06-arm-controllerを作成し、CT-01〜38/CI-01〜12と既存210件回帰を実装・実測。実装PRマージは別承認。実機・T07以降は対象外。

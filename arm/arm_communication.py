@@ -119,6 +119,12 @@ class ArmCommunication:
             return self._active is not None or bool(self._queue)
 
     @property
+    def release_blocked(self):
+        """True while accepted work is publishing its result to the ledger/Future."""
+        with self._cv:
+            return bool(self._active is not None and self._active.accepted)
+
+    @property
     def quarantined(self):
         with self._cv:
             return self._quarantined
@@ -212,6 +218,7 @@ class ArmCommunication:
     def _check_locked(self, req):
         if self._closing or self._quarantined or self._error is not None:
             raise CommunicationError("normal request prohibited", req.accepted)
+        proof_deadline = math.inf
         if self.permit is not None:
             valid = self.permit.valid(req.generation)
         else:
@@ -220,8 +227,12 @@ class ArmCommunication:
                 # A stale request is rejected without revoking a healthy new owner.
                 raise CommunicationError("request ticket is no longer current", req.accepted)
             valid = self.interlock.validate(req.reservation.ticket, req.reservation.operation)
+            proof_deadline = self.interlock.required_evidence_deadline(
+                req.reservation.ticket, operation=req.reservation.operation)
         if not valid:
             raise self._fail_locked("permit invalid", req.accepted)
+        if proof_deadline is None or self.clock() >= min(req.deadline, proof_deadline):
+            raise self._fail_locked("required evidence deadline expired", req.accepted)
         if self.clock() >= req.deadline:
             raise self._fail_locked("deadline expired", req.accepted)
 
@@ -245,6 +256,10 @@ class ArmCommunication:
                         monitor_context=monitor_context)
                 except Exception as exc:
                     raise CommunicationError(str(exc), False) from exc
+                # reserve_command may shorten the requested deadline to the
+                # earliest required evidence expiry. Use that same bound for
+                # the backend call and the caller's Future wait.
+                absolute_deadline = min(absolute_deadline, reservation.deadline)
             generation = self.permit.generation if self.permit is not None else ticket.generation
             req = _Request(generation, absolute_deadline, fn, Future(), kind, reservation=reservation)
             try:
@@ -481,7 +496,8 @@ class ArmCommunication:
         from system.motion_interlock import CommandKind, PoseEvidence
         def perform(req):
             obs = self._observe(req)
-            if obs.status.pose is None:
+            if (obs.status.pose is None or obs.status.motion is not DeviceMotion.STOPPED or
+                    obs.status.fault is not False):
                 raise CommunicationError("pose unknown", True)
             now = self.clock()
             self._pose_sequence += 1
@@ -573,12 +589,21 @@ class ArmCommunication:
         return self._submit(None, ticket=ticket)
 
     def read_completion(self, token, *, ticket=None):
+        if self.interlock is not None:
+            from system.motion_interlock import CommandKind, MotionOwner
+            # Reject a stale/wrong-owner caller before inspecting the command
+            # token. A bad caller must not revoke a healthy current owner.
+            if (ticket is None or ticket.owner is not MotionOwner.ARM or
+                    self.interlock.current_ticket() != ticket or
+                    not self.interlock.validate(ticket, CommandKind.COMPLETION)):
+                return MotionOutcome(MotionStatus.UNKNOWN, "completion ticket invalid")
         if type(token) is not CommandToken:
             raise TypeError("token must be CommandToken")
         with self._cv:
             cmd = self._command
             if cmd is None or token != cmd.token:
-                self._fail_locked("command token not current", True)
+                if self.interlock is None:
+                    self._fail_locked("command token not current", True)
                 return MotionOutcome(MotionStatus.UNKNOWN, "command token not current")
         def perform(req):
             start = self.clock()

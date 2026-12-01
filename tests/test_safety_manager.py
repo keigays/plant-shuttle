@@ -78,9 +78,16 @@ class SafetyManagerTests(unittest.TestCase):
     def test_SM_02_normal_disconnected_state_is_not_fault(self):
         clock,i,t,b,self.com,s=setup(connect=False)
         self.assertTrue(s.monitor()); self.assertFalse(s.motion_allowed()); self.assertIsNone(i.fault_reason)
+        self.assertEqual(i._monitor_contexts, {}, "normal disconnected monitor must discard its context")
 
     def test_SM_03_valid_arm_ticket_and_evidence_is_observable_true(self):
         clock,i,t,b,self.com,s=setup()
+        self.assertTrue(s.monitor())
+        self.assertTrue(s.motion_allowed())
+
+    def test_T05_motion_allowed_requires_fresh_pose_for_non_initialize_ticket(self):
+        clock,i,t,b,self.com,s=setup(OperationKind.STANDBY)
+        self.com.read_pose_evidence(ticket=t)
         self.assertTrue(s.monitor())
         self.assertTrue(s.motion_allowed())
 
@@ -298,6 +305,9 @@ class SafetyManagerTests(unittest.TestCase):
         outcome=self.com.read_completion(token,ticket=t)
         self.assertEqual(outcome.status,MotionStatus.COMPLETED)
         self.assertEqual(i.snapshot().unresolved,0)
+        self.assertFalse(i.release(t), "pre-move end evidence cannot release after movement")
+        publish_arm_end(i,clock)
+        self.assertTrue(i.release(t))
 
     def test_T05_integrated_revoke_before_accept_skips_queued_move(self):
         clock,i,t,b,self.com,s=setup(OperationKind.STANDBY)

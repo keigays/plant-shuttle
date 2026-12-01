@@ -89,9 +89,9 @@ class InterlockTests(unittest.TestCase):
         self.assertIsNone(i.grant_agv())
 
     def test_IL_07_concurrent_grants_have_one_owner(self):
-        i,_=setup_interlock(); publish_agv_ready(i)
+        i,_=setup_interlock(OperationKind.POLLINATION); publish_agv_ready(i)
         b=Barrier(3); results=[]
-        def a(): b.wait(timeout=1); results.append(i.grant_arm(OperationKind.STANDBY))
+        def a(): b.wait(timeout=1); results.append(i.grant_arm(OperationKind.POLLINATION))
         def g(): b.wait(timeout=1); results.append(i.grant_agv())
         ts=[Thread(target=a),Thread(target=g)]
         [t.start() for t in ts]; b.wait(timeout=1); [t.join(1) for t in ts]
@@ -103,6 +103,8 @@ class InterlockTests(unittest.TestCase):
 
     def test_IL_09_normal_release_changes_generation_without_fault(self):
         i,_=setup_interlock(); t=i.grant_arm(OperationKind.STANDBY); g=i.generation
+        i.update_evidence_batch({name:TimedEvidence(True,i.clock(),20,i.environment_revision,
+                                 i._evidence_epochs[name]) for name in i.ARM_END_REQUIRED})
         self.assertTrue(i.release(t)); self.assertGreater(i.generation,g); self.assertIsNone(i.fault_reason)
 
     def test_IL_10_unresolved_blocks_release_and_agv(self):
@@ -216,6 +218,8 @@ class InterlockTests(unittest.TestCase):
 
     def test_IL_29_release_cancels_unaccepted_and_accept_linearizes(self):
         i,_=setup_interlock(); t=i.grant_arm(OperationKind.STANDBY); r=i.reserve_command(t,CommandKind.READ_POSE,deadline=10)
+        i.update_evidence_batch({name:TimedEvidence(True,i.clock(),20,i.environment_revision,
+                                 i._evidence_epochs[name]) for name in i.ARM_END_REQUIRED})
         self.assertTrue(i.release(t)); self.assertFalse(i.accept_command(r))
 
     def test_IL_30_release_refused_until_command_resolved(self):
@@ -223,6 +227,10 @@ class InterlockTests(unittest.TestCase):
         self.assertTrue(i.accept_command(r)); i.finish_command(r,resolution="UNRESOLVED",token=CommandToken("s",4))
         self.assertFalse(i.release(t)); r2=i.reserve_command(t,CommandKind.COMPLETION,deadline=10,command_token=CommandToken("s",4))
         self.assertTrue(i.accept_command(r2)); i.finish_command(r2,resolution="RESOLVED",token=CommandToken("s",4))
+        # End-of-operation proof must be observed after the final completion.
+        i.update_evidence_batch({name:TimedEvidence(True,i.clock(),20,i.environment_revision,
+                                 i._evidence_epochs.get(name, "test"))
+                                 for name in i.ARM_END_REQUIRED})
         self.assertTrue(i.release(t))
 
     def test_IL_31_share_lock_identity_is_exposed(self):

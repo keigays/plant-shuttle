@@ -55,7 +55,12 @@ class SafetyManager:
             if self.interlock.session_id() is None:
                 return False
             evidence = self.interlock.latest_status_evidence()
-            return (evidence is not None and evidence.ticket == ticket and
+            pose = self.interlock.latest_pose_evidence()
+            pose_ok = (ticket.kind is OperationKind.INITIALIZE or
+                       (pose is not None and pose.session_id == self.interlock.session_id() and
+                        pose.environment_revision == self.interlock.environment_revision and
+                        pose.observed_at <= self.clock() < pose.valid_until))
+            return (pose_ok and evidence is not None and evidence.ticket == ticket and
                     evidence.session_id == self.interlock.session_id() and
                     evidence.status.connected is True and evidence.status.fault is False and
                     evidence.status.motion.value != "unknown" and
@@ -154,7 +159,7 @@ class SafetyManager:
                 return self._expire_monitor_locked(state)
             if state["done"]:
                 return state["result"]
-            return self._finish_monitor_locked(state, result, cancel=False)
+            return self._finish_monitor_locked(state, result, cancel=True)
 
     def request_stop(self, reason):
         if type(reason) is not str or not reason.strip():

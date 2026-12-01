@@ -4,6 +4,7 @@ from threading import Event, Thread
 
 from arm.arm_communication import ArmCommunication, Deadlines
 from arm.mock_communication import ManualClock, MockCommunication
+from arm.communication_backend import CommunicationError, Observation
 from arm.models import (CommandToken, MotionPhase, MotionSegment, PathStatus,
                         Pose, Vector3, DeviceStatus, DeviceMotion)
 from arm.workspace import (AxisRange, WorkspaceLimits, AABB, WorkspacePolicy,
@@ -21,6 +22,70 @@ def ready_interlock(kind=OperationKind.STANDBY):
 
 
 class ReviewRegressionTests(unittest.TestCase):
+    def test_R05_01_stale_completion_ticket_does_not_revoke_current_owner(self):
+        clock, interlock = ready_interlock(OperationKind.INITIALIZE)
+        old = interlock.grant_arm(OperationKind.INITIALIZE)
+        for name in interlock.ARM_END_REQUIRED:
+            interlock.update_evidence(name, TimedEvidence(True, clock(), 20,
+                interlock.environment_revision, "end-source"))
+        self.assertTrue(interlock.release(old))
+        current = interlock.grant_arm(OperationKind.INITIALIZE)
+        backend = MockCommunication(clock)
+        comm = ArmCommunication(backend, interlock=interlock, clock=clock,
+            deadlines=Deadlines(.25, .5, .25), pose_matches=lambda a,b:a==b)
+        self.addCleanup(comm.close_worker, 1.0)
+        outcome = comm.read_completion(CommandToken("stale", 1), ticket=old)
+        self.assertEqual(outcome.status.value, "unknown")
+        self.assertEqual(interlock.current_ticket(), current)
+        self.assertIsNone(interlock.fault_reason)
+        self.assertNotIn("completion", [entry[0] for entry in backend.log])
+
+    def test_R05_01_wrong_purpose_setting_keeps_current_owner_and_skips_backend(self):
+        clock, interlock = ready_interlock(OperationKind.STANDBY)
+        ticket = interlock.grant_arm(OperationKind.STANDBY)
+        backend = MockCommunication(clock)
+        comm = ArmCommunication(backend, interlock=interlock, clock=clock,
+            deadlines=Deadlines(.25, .5, .25), pose_matches=lambda a,b:a==b)
+        self.addCleanup(comm.close_worker, 1.0)
+        with self.assertRaises(CommunicationError):
+            comm.send_mock_setting(ticket=ticket)
+        self.assertEqual(interlock.current_ticket(), ticket)
+        self.assertIsNone(interlock.fault_reason)
+        self.assertEqual(backend.log, [])
+
+    def test_R05_02_pose_evidence_rejects_moving_and_unknown_fault(self):
+        for motion, fault in ((DeviceMotion.MOVING, False), (DeviceMotion.STOPPED, True),
+                              (DeviceMotion.STOPPED, None)):
+            with self.subTest(motion=motion, fault=fault):
+                clock, interlock = ready_interlock(OperationKind.INITIALIZE)
+                ticket = interlock.grant_arm(OperationKind.INITIALIZE)
+                backend = MockCommunication(clock)
+                comm = ArmCommunication(backend, interlock=interlock, clock=clock,
+                    deadlines=Deadlines(.25, .5, .25), pose_matches=lambda a,b:a==b)
+                self.addCleanup(comm.close_worker, 1.0)
+                self.assertTrue(comm.connect(ticket=ticket))
+                backend.script("observe", lambda session, deadline:
+                    Observation(session, clock(), DeviceStatus(True, backend.pose, motion, fault)))
+                with self.assertRaises(CommunicationError):
+                    comm.read_pose_evidence(ticket=ticket)
+                self.assertIsNone(interlock.latest_pose_evidence())
+
+    def test_R05_05_one_status_evidence_issue_per_context_via_worker(self):
+        clock, interlock = ready_interlock(OperationKind.INITIALIZE)
+        ticket = interlock.grant_arm(OperationKind.INITIALIZE)
+        backend = MockCommunication(clock)
+        comm = ArmCommunication(backend, interlock=interlock, clock=clock,
+            deadlines=Deadlines(.25, .5, .25), pose_matches=lambda a,b:a==b)
+        self.addCleanup(comm.close_worker, 1.0)
+        self.assertTrue(comm.connect(ticket=ticket))
+        context = interlock.begin_monitor(deadline=clock()+.4)
+        first = comm.read_status_evidence(ticket=ticket, context=context)
+        self.assertIsNotNone(first)
+        with self.assertRaises(CommunicationError):
+            comm.read_status_evidence(ticket=ticket, context=context)
+        self.assertEqual([entry[0] for entry in backend.log].count("observe"), 1)
+        self.assertEqual(interlock.current_ticket(), ticket)
+
     def test_R05_01_agv_ticket_cannot_drive_arm_status_transport(self):
         clock, interlock = ready_interlock()
         for name in interlock.AGV_REQUIRED:
@@ -36,6 +101,7 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertFalse(status.connected)
         self.assertFalse(comm.connect(ticket=ticket))
         with self.assertRaises(Exception): comm.read_pose(ticket=ticket)
+        self.assertEqual(comm.read_completion(CommandToken("agv",1),ticket=ticket).status.value,"unknown")
         with self.assertRaises(Exception):
             comm.send_move(MotionSegment(Pose(1,0,0,0),1,MotionPhase.TRANSFER),ticket=ticket)
         with self.assertRaises(Exception): comm.send_mock_setting(ticket=ticket)
@@ -89,6 +155,7 @@ class ReviewRegressionTests(unittest.TestCase):
 
     def test_R05_03_agv_start_continuation_and_end_are_distinct_proofs(self):
         clock=ManualClock(1.0); interlock=MotionInterlock(clock=clock)
+        interlock.bind_session("arm-epoch")
         for name in interlock.COMMON:
             interlock.update_evidence(name,TimedEvidence(True,0,30,"virtual-0","shared"))
         for name in interlock.AGV_REQUIRED:
@@ -98,21 +165,52 @@ class ReviewRegressionTests(unittest.TestCase):
         ticket=interlock.grant_agv(); self.assertIsNotNone(ticket)
         token=CommandToken("agv-epoch",1)
         reservation=interlock.reserve_agv_start(ticket,deadline=20,command_token=token)
-        self.assertIsNotNone(reservation); self.assertTrue(interlock.accept_agv_start(reservation))
+        self.assertIsNotNone(reservation)
+        self.assertIsNone(interlock.reserve_agv_start(ticket,deadline=20,
+            command_token=CommandToken("agv-epoch",2)))
+        self.assertTrue(interlock.accept_agv_start(reservation))
+        self.assertIsNone(interlock.reserve_agv_start(ticket,deadline=20,
+            command_token=CommandToken("agv-epoch",2)))
         env=f"{interlock.environment_revision}:{interlock.generation+1}"
         continuation={name:TimedEvidence(True,clock(),20,env,
             ("agv-epoch" if name.startswith("agv_") else "shared"))
             for name in interlock.AGV_CONTINUATION_REQUIRED}
         running=interlock.start_agv_motion(ticket,reservation,token,continuation_evidence=continuation)
         self.assertIsNotNone(running); self.assertNotEqual(running.generation,ticket.generation)
+        self.assertTrue(interlock.resolve_after_stop(confirmed=True,lower_layer_clear=True))
+        self.assertEqual(interlock.snapshot().unresolved,1,
+                         "ARM stop confirmation must not clear the AGV command ledger")
         self.assertFalse(interlock.finish_agv_motion(running,token),"start evidence alone is not end proof")
         end={name:TimedEvidence(True,clock(),20,env,
             ("arm-epoch" if name.startswith("arm_") else
              "agv-epoch" if name.startswith("agv_") else "shared"))
             for name in interlock.AGV_END_REQUIRED}
+        wrong_session=dict(end)
+        wrong_session["arm_stopped"]=TimedEvidence(True,clock(),20,env,"foreign-arm-session")
+        interlock.set_evidence_epoch("arm_stopped","foreign-arm-session")
+        interlock.update_evidence_batch(wrong_session)
+        self.assertFalse(interlock.finish_agv_motion(running,token),
+                         "AGV completion must reject ARM end proof from another session")
+        interlock.set_evidence_epoch("arm_stopped","arm-epoch")
         interlock.update_evidence_batch(end)
         self.assertTrue(interlock.finish_agv_motion(running,token))
         self.assertTrue(interlock.release(running))
+
+    def test_R05_03_agv_start_after_reservation_deadline_is_rejected(self):
+        clock=ManualClock(1.0); interlock=MotionInterlock(clock=clock)
+        for name in interlock.COMMON:
+            interlock.update_evidence(name,TimedEvidence(True,0,20,"virtual-0","shared"))
+        for name in interlock.AGV_REQUIRED:
+            epoch="arm-epoch" if name.startswith("arm_") else "agv-epoch"
+            interlock.set_evidence_epoch(name,epoch)
+            interlock.update_evidence(name,TimedEvidence(True,0,20,"virtual-0",epoch))
+        ticket=interlock.grant_agv(); self.assertIsNotNone(ticket)
+        reservation=interlock.reserve_agv_start(ticket,deadline=2,
+            command_token=CommandToken("agv-epoch",9))
+        clock.advance(1)
+        self.assertFalse(interlock.accept_agv_start(reservation))
+        self.assertEqual(interlock.current_ticket(),ticket)
+        self.assertEqual(interlock.snapshot().accepted,0)
 
     def test_R05_04_current_owner_proof_loss_revokes_both_permissions(self):
         clock,interlock=ready_interlock(OperationKind.STANDBY)
@@ -153,6 +251,8 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertTrue(comm.connect(ticket=ticket))
         self.assertTrue(captured)
         self.assertLessEqual(captured[0].deadline,8)
+        connect_call=next(entry for entry in backend.log if entry[0]=="connect")
+        self.assertEqual(connect_call[2][1], captured[0].deadline)
 
     def test_R05_02_worker_rechecks_authorization_after_new_pose_observation(self):
         clock,interlock=ready_interlock(OperationKind.INITIALIZE)
@@ -202,6 +302,30 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertTrue(any(name=="move" and isinstance(v,Exception) for name,v in results))
         self.assertEqual([entry[0] for entry in backend.log].count("submit"),0)
 
+    def test_R05_02_same_revision_policy_replacement_is_rejected_before_submit(self):
+        clock,interlock=ready_interlock(OperationKind.INITIALIZE)
+        for name in ("position_reference", "route_approved"):
+            interlock.update_evidence(name, TimedEvidence(True, 0, 20, "virtual-0", "test"))
+        ticket=interlock.grant_arm(OperationKind.INITIALIZE)
+        backend=MockCommunication(clock)
+        comm=ArmCommunication(backend,interlock=interlock,clock=clock,
+            deadlines=Deadlines(.7,2,.4),pose_matches=lambda a,b:a==b)
+        self.addCleanup(comm.close_worker,1.0)
+        self.assertTrue(comm.connect(ticket=ticket))
+        start=comm.read_pose_evidence(ticket=ticket)
+        limits=WorkspaceLimits(AxisRange(-10,10),AxisRange(-10,10),AxisRange(-10,10),AxisRange(-180,180))
+        policy=WorkspacePolicy(limits,(),0,5,(MotionPhase.TRANSFER,),interlock.policy_revision)
+        checker=WorkspaceChecker(policy)
+        issuer=SegmentAuthorizationIssuer(interlock,checker)
+        segment=MotionSegment(Pose(1,0,0,0),1,MotionPhase.TRANSFER)
+        authorization=issuer.issue(ticket,start,segment,valid_until=clock()+1)
+        self.assertIsNotNone(authorization)
+        checker.policy=WorkspacePolicy(limits,(),0,4,(MotionPhase.TRANSFER,),interlock.policy_revision)
+        with self.assertRaises(CommunicationError):
+            comm.send_move(segment,ticket=ticket,segment_authorization=authorization)
+        self.assertNotIn("submit",[entry[0] for entry in backend.log])
+        self.assertEqual(interlock.current_ticket(),ticket)
+
     def test_R05_07_actual_worker_reservation_is_cancelled_by_linearized_release(self):
         clock,interlock=ready_interlock(OperationKind.INITIALIZE)
         ticket=interlock.grant_arm(OperationKind.INITIALIZE)
@@ -226,6 +350,36 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertTrue(any(isinstance(v,Exception) for v in outcomes))
         self.assertEqual(backend.log,[])
         self.assertIsNone(interlock.current_ticket())
+
+    def test_R05_07_release_cannot_linearize_during_result_publication(self):
+        clock,interlock=ready_interlock(OperationKind.INITIALIZE)
+        ticket=interlock.grant_arm(OperationKind.INITIALIZE)
+        backend=MockCommunication(clock)
+        comm=ArmCommunication(backend,interlock=interlock,clock=clock,
+            deadlines=Deadlines(.5,1,.3),pose_matches=lambda a,b:a==b)
+        self.addCleanup(comm.close_worker,1.0)
+        self.assertTrue(comm.connect(ticket=ticket))
+        session=interlock.session_id()
+        interlock.update_evidence_batch({name:TimedEvidence(True,clock(),20,
+            interlock.environment_revision,session) for name in interlock.ARM_END_REQUIRED})
+        ledger_finished=Event(); publish_future=Event(); release_during_publication=[]
+        original=interlock.finish_command
+        def blocked_finish(*args,**kwargs):
+            result=original(*args,**kwargs)
+            release_during_publication.append(interlock.release(ticket))
+            ledger_finished.set()
+            if not publish_future.wait(.8): raise TimeoutError("result publication gate release bound")
+            return result
+        interlock.finish_command=blocked_finish
+        result=[]
+        caller=Thread(target=lambda:self._capture(result,lambda:comm.read_pose(ticket=ticket)))
+        caller.start(); self.assertTrue(ledger_finished.wait(.3))
+        publish_future.set(); caller.join(1)
+        self.assertFalse(caller.is_alive())
+        self.assertTrue(result and type(result[0]).__name__=="Pose")
+        self.assertEqual(release_during_publication,[False],"release must be refused while Future publication is pending")
+        self.assertFalse(comm.release_blocked)
+        self.assertTrue(interlock.release(ticket))
 
     @staticmethod
     def _capture(results, call):

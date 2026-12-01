@@ -52,7 +52,8 @@ class ArmCommunication:
     def __init__(self, backend=None, *, permit=None, interlock=None, clock=monotonic,
                  deadlines=None, pose_matches=None, status_ttl=None):
         from .offline_adapter import OfflineAdapter
-        if type(backend) is OfflineAdapter:
+        self._offline_backend = type(backend) is OfflineAdapter
+        if self._offline_backend:
             if backend.clock is not clock or backend._pose_matches is not pose_matches:
                 raise ValueError("offline adapter must share clock and pose predicate")
         elif not isinstance(backend, MockCommunication):
@@ -698,6 +699,11 @@ class ArmCommunication:
                 match = self.pose_matches(cmd.target, obs.status.pose)
                 if type(match) is not bool:
                     raise CommunicationError("invalid pose predicate", True)
+            if self._offline_backend and (
+                    obs.status.motion is DeviceMotion.UNKNOWN
+                    or (evidence.status is MotionStatus.COMPLETED and
+                        (obs.status.motion is not DeviceMotion.STOPPED or not match))):
+                raise CommunicationError("offline completion observation inconsistent", True)
             with self._cv:
                 self._check_locked(req)
                 permit_ok = self.permit.valid(cmd.generation) if self.permit is not None else self.interlock.validate(req.reservation.ticket, req.reservation.operation)

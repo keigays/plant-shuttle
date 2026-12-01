@@ -176,3 +176,6 @@ T06はPR #8でmain反映済み。設計PR #9を承認範囲内でマージ。`ar
 
 ## 独立監査対応版（2026-12-02、未実測）
 対象は fix/t06-t08-review の最終コミット（実行時HEADを記録）。指定Windows Anaconda plant-shuttle / Python 3.14.10で tests/run_t08_mock.ps1 を使用し、既知の無接続13スイートを各1回実行予定。追加反復0回。新規3メソッドの静的計数では計312件予定。合格・失敗・スキップは未確認。旧906件の結果を現修正版の合格に流用しない。実機・実AGVは未検証。
+
+## 独立監査対応版の実測（2026-12-02）
+対象 `c75e703f05746e7b62cecce167d0513f23652508`。ユーザー提供PowerShellログで指定Windows Anaconda plant-shuttle Python 3.14.10、HEAD一致、13スイート各1回、全312件成功、失敗0、スキップ報告0、追加反復0、全ExitCode 0、スクリプト最終成功表示を確認。内訳：ArmManager10、Pollination8、ArmCommunication38、MotionInterlock37、SafetyManager44、Controller統合44、close21、Controller3、待機証拠15、models40、mock6、workspace28、T05回帰18。試験内時間の合計4.218秒（起動等を含まない）。修正版の限定独立レビューは未実施。AGV解除・周期監視・物理帰還経路等は未解決。実機接続・mainマージなし。文書のみの追記では同じコードの再実行不要。

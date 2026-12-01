@@ -134,3 +134,9 @@ tests/test_t06_close.py B01〜18作成。CT-31/32/33/37/38・CI-09関連の実�
 
 ## T06-C試験準備（未実施）
 Controller本体・通信/監視期限伝播・結果型/途中結果・停止通知と待機証拠連携を実装。tests/test_arm_controller.py 3メソッド、tests/test_arm_controller_integration.py 23メソッド追加。既存245＋新規26＝271件予定。全CT/CIの具体条件対応と追加反復はDで確認。実測・独立レビュー・実機未実施。
+
+## T06-C実測（2026-12-02）
+対象68fea85dab6c412c500f161ba657df8ac2d345db。ユーザー提供ログで指定Anaconda plant-shuttle Python 3.14.10のsys.executable/version確認。11ファイルを個別 unittest discover -s tests -p <filename> -v で実行。単体3/統合23/B19/A15/MD40/AC38/MC6/WS28/IL37/SM44/R05 18、合計271件全成功。各suite最終OK・ExitCode 0、失敗/skipなし。実行秒数順0.001/0.870/0.076/0.022/0.094/0.788/0.001/0.022/0.014/0.502/0.012。
+
+## T06-Dレビュー・再試験準備
+R06-D01/02をコード修正、D01〜12追加。docs/t06_test_traceability.md にCT38/CI12の全行を照合し、40対応・10部分と明示。283件予定、追加反復AC38/IL37/SM44/統合35を各3回=462件、合計745件予定。変更後未実測、独立レビューなし、部分項目残存。完了判定保留。

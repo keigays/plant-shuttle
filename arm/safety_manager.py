@@ -168,7 +168,17 @@ class SafetyManager:
                 return state["result"]
             return self._finish_monitor_locked(state, result, cancel=True)
 
+    def request_close_stop(self):
+        """Share the stop already fenced by begin_arm_close, without re-revoking."""
+        with self._cv:
+            if not self.interlock.arm_closing or self.interlock.fault_reason is None:
+                raise CommunicationError("close not authorized", False)
+        return self._request_stop("controller close", already_fenced=True)
+
     def request_stop(self, reason):
+        return self._request_stop(reason, already_fenced=False)
+
+    def _request_stop(self, reason, *, already_fenced):
         if type(reason) is not str or not reason.strip():
             raise ValueError("stop reason is required")
         with self._cv:
@@ -186,7 +196,8 @@ class SafetyManager:
                 return self._stop
             if self._stop is not None:
                 return self._stop
-            self.interlock.revoke(reason)
+            if not already_fenced and not self.interlock.arm_closing:
+                self.interlock.revoke(reason)
             self._stop = StopOutcome(True, StopSendStatus.NOT_ATTEMPTED,
                                      StopConfirmation.UNKNOWN, "stop confirmation pending")
             self._stop_pending = True

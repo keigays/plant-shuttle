@@ -5,7 +5,7 @@ from threading import Lock
 from arm.models import (ArmState, BatchResult, BatchStatus, FlowerTarget, MotionStatus,
                         OperationResult, PathStatus, PollinationResult, ResultStatus,
                         StopConfirmation, Vector3)
-from arm.pollination import Pollination, PollinationPreparationError
+from arm.pollination import FlowerGeometryRejected, Pollination, PollinationPreparationError
 from system.motion_interlock import CommandKind, MotionOwner, OperationKind
 
 
@@ -141,6 +141,8 @@ class ArmManager:
         if outcome.contact_may_have_started:
             return ResultStatus.UNKNOWN
         path = detail.path_result
+        if any(step.acceptance_may_have_occurred for step in path.results):
+            return ResultStatus.ABORTED_BEFORE_CONTACT
         decision = path.results[-1].decision if path.results else path.preflight
         return {PathStatus.UNREACHABLE: ResultStatus.UNREACHABLE,
                 PathStatus.UNSAFE: ResultStatus.UNSAFE_PATH}.get(decision.status, ResultStatus.ABORTED_BEFORE_CONTACT)
@@ -163,10 +165,21 @@ class ArmManager:
                     if not self.interlock.validate(ticket, CommandKind.MOVE):
                         raise RuntimeError("pollination permission expired")
                     active = target
-                    detail = self.pollination.execute(target, ticket=ticket)
+                    try:
+                        detail = self.pollination.execute(target, ticket=ticket)
+                    except FlowerGeometryRejected as exc:
+                        with self.interlock.sync_lock:
+                            if not self.interlock.validate(ticket, CommandKind.MOVE):
+                                raise PollinationPreparationError("skip permission lost") from exc
+                            results.append(PollinationResult(target.flower_id, ResultStatus.UNREACHABLE, str(exc)))
+                            active = None
+                        continue
                     status = self._classify(detail)
-                    results.append(PollinationResult(target.flower_id, status, detail.outcome.reason))
-                    active = None
+                    with self.interlock.sync_lock:
+                        if status in (ResultStatus.UNREACHABLE, ResultStatus.UNSAFE_PATH) and not self.interlock.validate(ticket, CommandKind.MOVE):
+                            status = ResultStatus.ABORTED_BEFORE_CONTACT
+                        results.append(PollinationResult(target.flower_id, status, detail.outcome.reason))
+                        active = None
                     if status in (ResultStatus.UNKNOWN, ResultStatus.ABORTED_BEFORE_CONTACT):
                         raise RuntimeError(detail.outcome.reason)
                 returned = self.controller.move_to_standby(ticket=ticket)

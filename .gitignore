@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+*.log
+# Local environment / settings
+.vscode/
+/environment_full.yml
+/requirements_full.txt
+/pydobot_source.zip
+# Training and experimental outputs
+runs/
+*.pt
+/dataset/
+/my_test_images/
+/calibration/images/
+/calibration/undistort_results/
+/calibration/config/output/
+# Device-specific calibration (provisional; preserve locally)
+*.npz

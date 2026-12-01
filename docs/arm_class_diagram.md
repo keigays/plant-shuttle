@@ -1,0 +1,156 @@
+# アームクラス図 v0.4
+2026-11-30 / 設計提案。公開契約は arm_external_interface.md、動作要件は arm_operation_spec.md を参照。実機APIではない。
+
+```mermaid
+classDiagram
+class ArmManager {
+  -state : ArmState
+  -controller : ArmController
+  -pollination : Pollination
+  -safety : SafetyManager
+  +initialize() OperationResult
+  +pollinate_batch(targets) BatchResult
+  +can_pollinate(target) bool
+  +move_to_standby() OperationResult
+  +is_standby_confirmed() bool
+  +get_state() ArmState
+  +stop() OperationResult
+  +close() OperationResult
+}
+class Pollination {
+  -tool_offset : Vector3
+  -approach_distance : float
+  -transfer_clearance : float
+  -contact_speed : float
+  -pollen_radius_mm : float
+  -stroke_radius_mm : float
+  -stroke_turns : float
+  -stroke_waypoint_count : int
+  +generate_pollen_path(target) MotionPath
+  +generate_stroke_path(target) MotionPath
+  -travel_speed : float
+  +generate_path(target, current_pose) MotionPath
+  +execute(path) MotionOutcome
+}
+class ArmController {
+  -standby_pose : Pose
+  -acceleration : float
+  -communication : ArmCommunication
+  -workspace : WorkspaceChecker
+  -safety : SafetyManager
+  +initialize() OperationResult
+  +get_pose() Pose
+  +check_path(path) PathDecision
+  +move_to(segment) MotionOutcome
+  +move_to_standby() OperationResult
+  +is_standby_confirmed() bool
+  +close() OperationResult
+}
+class WorkspaceChecker {
+  -workspace_limits
+  -collision_check_policy
+  +check_path(path, current_pose) PathDecision
+}
+class ArmCommunication {
+  -serial_port : str
+  -device
+  -connected : bool
+  +connect() bool
+  +read_pose() Pose
+  +read_status() DeviceStatus
+  +send_move(segment) CommandToken
+  +read_completion(token) MotionOutcome
+  +request_stop()
+  +disconnect()
+}
+class SafetyManager {
+  -stop_requested : bool
+  -fault_reason : str
+  -motion_timeout_s : float
+  +motion_allowed() bool
+  +monitor()
+  +request_stop(reason) OperationResult
+}
+class Vector3 {
+  +x : float
+  +y : float
+  +z : float
+}
+class Pose {
+  +x : float
+  +y : float
+  +z : float
+  +r : float
+}
+class FlowerTarget {
+  +flower_id : int
+  +position : Vector3
+}
+class PollinationResult {
+  +flower_id : int
+  +status : ResultStatus
+  +reason : str
+}
+class BatchResult {
+  +status : BatchStatus
+  +results : tuple
+  +final_state : ArmState
+  +standby_confirmed : bool
+  +reason : str
+}
+class OperationResult {
+  +ok : bool
+  +state : ArmState
+  +reason : str
+}
+class MotionPath {
+  +segments : tuple
+}
+class MotionSegment {
+  +command_pose : Pose
+  +speed : float
+  +phase : MotionPhase
+}
+class PathDecision {
+  +status : PathStatus
+  +reason : str
+}
+class MotionOutcome {
+  +status : MotionStatus
+  +reason : str
+}
+ArmManager --> Pollination
+ArmManager --> ArmController
+ArmManager --> SafetyManager
+ArmManager ..> FlowerTarget
+ArmManager ..> BatchResult
+ArmManager ..> OperationResult
+Pollination --> ArmController
+Pollination ..> MotionPath
+ArmController --> WorkspaceChecker
+ArmController --> ArmCommunication
+ArmController --> SafetyManager
+SafetyManager --> ArmCommunication
+FlowerTarget *-- Vector3
+BatchResult *-- PollinationResult
+MotionPath *-- MotionSegment
+MotionSegment *-- Pose
+WorkspaceChecker ..> PathDecision
+ArmController ..> MotionOutcome
+```
+
+## 内部データ契約（提案）
+- MotionPath: 開始姿勢からの移動区間の順序付き集合。MotionSegment は指令姿勢、速度、段階（TRANSFER, APPROACH, POLLEN_CONTACT, STROKE, RETREAT, STANDBY）を持つ。移動モードは設定に従う（TBD）。POLLEN_CONTACT と STROKE は複数区間を許容。一連の完了を1回と数える。
+- PathStatus: ALLOWED, UNREACHABLE, UNSAFE, UNKNOWN。UNKNOWN は許可しない。状態・通信異常ならバッチ中断、安全な幾何学的拒否ならスキップ。
+- MotionStatus: PENDING, COMPLETED, FAILED, UNKNOWN。命令受付と動作完了を区別する。CommandToken と DeviceStatus の具体的型は使用するライブラリ調査後に定義する。
+- Pollination.execute の MotionOutcome は全区間の結果に加え、接触予定区間が開始された可能性と退避完了の情報を保持する設計とする（詳細型は次工程）。
+- 安全管理は停止の窓口を一本化し、アーム制御からも利用する。通信の所有者は ArmCommunication のみ。並行監視の実装は TBD。
+- ブラシ補正は従来どおり Pollination に集約。待機座標は補正済みの機器指令姿勢として設定する。二重補正禁止。
+- クラスの関連矢印は利用関係であり実行順序ではない。内部メソッド名・型は設計案、公開型は外部仕様書を正とする。
+- 花IDの生成・照合、AGV移動許可、校正、再受粉の判断はアームの範囲外。
+
+- 日をまたぐ花ID、40日履歴、巡回スケジュールは統括・画像処理の責務。アーム公開契約は維持する。円状経路の具体的な補間はTBD。
+
+
+## v0.4 開発範囲
+`feature_priority.md` を参照。長期ID・40日履歴は将来要件として維持するが、今回のデモの必須完成条件ではない。優先度はチーム承認前の案。安全条件は省略不可。

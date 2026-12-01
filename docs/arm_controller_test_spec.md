@@ -1,4 +1,11 @@
-# T06 ArmController テスト仕様（レビュー案）
+# T06 ArmController テスト仕様
+
+## モック実装の最終確認（2026-12-02）
+
+CT-01〜38・CI-01〜12の全50仕様を対応試験と照合した。 実測対象 `888edfc2547d3baeff3f3bc2fd9a39c59bf4422d`。全回帰294件、追加反復552件が成功。自己レビュー済み、独立レビュー未実施。詳細は [仕様・試験対応表](t06_test_traceability.md) と [結果台帳](test_results.md) を参照。AGV終了後の新環境での証拠再取得はT08、実機検証はT09で扱う。
+
+## 設計・試験計画の原記録
+
 基準T05 main feff1d6。実機なし。指定Anaconda plant-shuttle Python 3.14.10、sys.executable確認。既存7スイート210件を個別実行し回帰。新規 tests/test_arm_controller.py と tests/test_arm_controller_integration.py を個別実行。既存技術検証スクリプトを収集しない。
 ## 単体・境界条件
 | ID | 条件 | 期待 |

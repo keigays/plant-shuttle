@@ -128,3 +128,9 @@ tests/test_t06_close.py B01〜18作成。CT-31/32/33/37/38・CI-09関連の実�
 
 ## T06-B初回実測・修正（2026-12-02）
 対象6feeaf9a604fbdd7c294a31586305454451d9f2c。ユーザーの指定Anaconda plant-shuttle Python 3.14.10（sys.executable一致）で9ファイルを個別unittest discover実行。B18中11成功/7失敗（B02/03/04/06/14/16/18、0.084秒）、A15成功（0.022秒）、既存210成功（MD40/AC38/MC5/WS28/IL37/SM44/R05 18）。計243件中236成功・7失敗、skip記載なし。B正常接続済み終了のdisconnect失敗を確認。原因となるコード不整合：T06-B通信境界は厳密True応答を要求する一方、MockCommunication.disconnect正常経路は暗黙None返却だった。正常モック応答TrueとProtocolのbool型を整合、None/False/不正応答の拒否は維持。B19・MC06を追加し、修正後予定245件（B19/A15/既存210+MC06）を再実測する。修正後未実行、独立レビュー・実機未実施。
+
+## T06-B再実測（2026-12-02）
+対象a8f2a21b1fb6d3a58c1afb0cb8491c04b0f49abb。ユーザー提供PowerShellログ、指定plant-shuttle Pythonパスを$pyに設定し9ファイル個別unittest discover -v。B19/A15/MD40/AC38/MC6/WS28/IL37/SM44/R05 18、計245件全成功、9スイートOK・ExitCode 0、失敗/skipなし。実行時間順0.089/0.021/0.096/0.773/0.001/0.027/0.010/0.487/0.017秒。直前ログでPython 3.14.10とsys.executable確認済み（今回再表示なし）。B初回失敗7件解消、B19/MC06成功。モック範囲合格。
+
+## T06-C試験準備（未実施）
+Controller本体・通信/監視期限伝播・結果型/途中結果・停止通知と待機証拠連携を実装。tests/test_arm_controller.py 3メソッド、tests/test_arm_controller_integration.py 23メソッド追加。既存245＋新規26＝271件予定。全CT/CIの具体条件対応と追加反復はDで確認。実測・独立レビュー・実機未実施。

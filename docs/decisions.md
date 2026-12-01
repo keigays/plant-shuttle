@@ -86,3 +86,6 @@ T06-D不足条件補完：CT-01隔離import、CT-03同revision別policy、CT-08�
 
 ## 独立監査後の開発方針（2026-12-02）
 人はClaude Code指摘への確定仕様内の修正・試験・記録・専用ブランチ・commit/push/PRを承認。花固有の到達不可は安全な継続が確認できる場合のみスキップ、動作開始後の異常は中断。機械的な反復を廃止。修正差分の限定再レビューを行う。人の申告機種はDobot Magician V2、造花購入済み。配置・停止手段・静止観測源は未定。実機安全条件・設定値・要求変更・実機接続・mainマージは別承認。独立監査の指摘と残存課題は t06_t08_independent_review_followup.md を参照。
+
+## T09 無接続実装・試験準備（2026-12-02）
+PR #15は人の承認でmain 4b25ebbfe06df5636aea2e281291a8702a9cd4c3へマージ済み。専用ブランチ feature/t09-offline-adapter に純粋フレーム処理、メモリ専用OfflineAdapter、既存単一workerとの接続、OA01〜10の新規18メソッド、単回実行スクリプトを追加。詳細は t09_offline_implementation.md。既存312＋新規18＝330件予定、14スイート各1回、追加反復0。指定Windows Anaconda plant-shuttle Python 3.14.10で tests/run_t09_offline.ps1 を実行する。未実測、独立レビュー未実施、合格未判定。合成命令・相関情報・静止証拠は実機APIではない。実機方式・設定・接続・操作・今回のPRマージは別承認。AGV解除・周期監視等も残存。

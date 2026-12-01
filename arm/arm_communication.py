@@ -106,12 +106,23 @@ class ArmCommunication:
         self._disconnect_complete = False
         self._quarantined = False
         self._active_command = None
+        if self._offline_backend:
+            backend._bind_exchange_guard(self._offline_exchange_guard)
         self._worker = Thread(target=self._run, name="arm-mock-worker", daemon=True)
         if permit is not None:
             permit.subscribe(self._revoked)
         else:
             interlock.subscribe_revocation(self._revoked, self._released)
         self._worker.start()
+
+    def _offline_exchange_guard(self):
+        # The framed backend may need several exchanges per accepted operation.
+        # Check before each write; the lock is NOT held during simulated I/O.
+        with self._cv:
+            req = self._active
+            if req is None or not req.accepted or req.kind in ("stop", "disconnect"):
+                raise CommunicationError("no accepted normal offline request", False)
+            self._check_locked(req)
 
     @property
     def fault_latched(self):

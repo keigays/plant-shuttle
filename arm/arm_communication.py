@@ -94,6 +94,10 @@ class ArmCommunication:
         self._command = None
         self._counter = 0
         self._closing = False
+        self._shutdown_complete = False
+        self._shutdown_failed = False
+        self._ever_connected_attempt = False
+        self._disconnect_complete = False
         self._quarantined = False
         self._active_command = None
         self._worker = Thread(target=self._run, name="arm-mock-worker", daemon=True)
@@ -188,6 +192,18 @@ class ArmCommunication:
                 req.future.set_exception(CommunicationError("normal request prohibited", False))
         self._cv.notify_all()
 
+    def _pristine_locked(self):
+        return (not self._ever_connected_attempt and not self._connected and self._session is None and
+                self._counter == 0 and self._command is None and self._active_command is None and
+                not self._quarantined and self._active is None and not self._queue and self._stop_request is None and
+                (self.interlock is None or not any((self.interlock.snapshot().accepted,
+                                                   self.interlock.snapshot().unresolved,
+                                                   self.interlock.snapshot().reservations))))
+
+    def close_without_stop_allowed(self):
+        with self._cv:
+            return bool(self.interlock is not None and self.interlock.arm_closing and self._pristine_locked())
+
     def _revoked(self):
         with self._cv:
             if self.interlock is not None and self.interlock.fault_reason is not None:
@@ -200,9 +216,12 @@ class ArmCommunication:
                 self._cv.notify_all()
             else:
                 self._latch_locked("permit revoked", self._active is not None or self._command is not None)
-            self._schedule_stop_locked()
+            if not (self.interlock is not None and self.interlock.arm_closing and self._pristine_locked()):
+                self._schedule_stop_locked()
 
     def _schedule_stop_locked(self):
+        if self._closing or self._shutdown_failed:
+            return None
         if self._stop_request is None and self._stop_result is None:
             generation = self.permit.generation if self.permit is not None else self.interlock.generation
             self._stop_request = _Request(generation, self.clock()+self.deadlines.stop,
@@ -298,6 +317,7 @@ class ArmCommunication:
 
     def _run(self):
         while True:
+            result = None
             with self._cv:
                 self._cv.wait_for(lambda: self._closing or self._stop_request is not None or self._queue)
                 if self._closing and self._stop_request is None and not self._queue:
@@ -426,6 +446,8 @@ class ArmCommunication:
                     raise CommunicationError("already connected", False)
                 session = uuid4().hex
                 self._session = session
+                self._ever_connected_attempt = True
+                self._disconnect_complete = False
                 self._pose_epoch = uuid4().hex
                 self._pose_sequence = -1
             result = self.backend.connect(session, req.deadline)
@@ -693,8 +715,12 @@ class ArmCommunication:
         with self._cv:
             if self._stop_result is not None:
                 return self._stop_result
+            if self._closing or self._shutdown_failed or self.close_without_stop_allowed():
+                return StopOutcome(True, StopSendStatus.NOT_ATTEMPTED, StopConfirmation.UNKNOWN, "communication closing or unused")
             self._latch_locked("stop requested", self._active is not None or self._command is not None)
             req = self._schedule_stop_locked()
+            if req is None:
+                return StopOutcome(True, StopSendStatus.NOT_ATTEMPTED, StopConfirmation.UNKNOWN, "stop unavailable")
         try:
             return req.future.result(timeout=max(0,req.deadline-self.clock()))
         except FutureTimeout:
@@ -711,16 +737,22 @@ class ArmCommunication:
     def disconnect(self):
         # Disconnect is a management operation after a confirmed stop, not a normal motion command.
         with self._cv:
+            if self._closing or self._shutdown_failed:
+                raise CommunicationError("communication closing", False)
             prohibited = self.permit.blocked if self.permit is not None else self.interlock.fault_reason is not None
             if (self._stop_result is None or self._stop_result.confirmation is not StopConfirmation.CONFIRMED
                 or self._command is not None or self._quarantined or not prohibited):
                 raise CommunicationError("safe disconnect conditions not established", False)
-            if not self._connected:
+            if not self._connected and self._session is None:
                 return
             # Reuse the single worker's priority slot; keep the normal-motion latch set.
             if not self._cv.wait_for(lambda: self._stop_request is None and self._active is None,
                                      timeout=self.deadlines.communication):
                 raise CommunicationError("worker not idle", False)
+            if self._closing or self._shutdown_failed:
+                raise CommunicationError("communication closing", False)
+            if not self._connected and self._session is None:
+                return
             def perform(req):
                 self.backend.disconnect(req.deadline)
                 with self._cv:
@@ -729,6 +761,7 @@ class ArmCommunication:
                     self._connected = False
                     old_session = self._session
                     self._session = None
+                    self._disconnect_complete = True
                     if self.interlock is not None and old_session is not None:
                         self.interlock.unbind_session(old_session)
                 return None
@@ -747,6 +780,60 @@ class ArmCommunication:
                 if not req.future.done():
                     req.future.set_exception(error)
             raise error
+
+    def _shutdown_reject_locked(self, reason):
+        # Once the authorized close path fails, never reopen management I/O.
+        self._shutdown_failed = True
+        self._closing = True
+        self._cv.notify_all()
+        raise CommunicationError(reason, True)
+
+    def shutdown(self, *, timeout):
+        """Terminate the mock worker after an authorized safe close.
+
+        This is not a stop or disconnect operation. One real-time budget covers
+        only already-started management publication and worker join.
+        """
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("shutdown timeout must be finite and positive")
+        real_deadline = monotonic() + float(timeout)
+        with self._cv:
+            if self._shutdown_complete:
+                return
+            if self.interlock is None or not self.interlock.arm_closing or not self.both_blocked:
+                raise CommunicationError("shutdown requires authorized close", False)
+            if self._shutdown_failed:
+                raise CommunicationError("previous shutdown failed", True)
+            while True:
+                snap = self.interlock.snapshot()
+                if (self._queue or snap.reservations or snap.accepted or snap.unresolved or
+                        self._quarantined or self._command is not None or self._active_command is not None or
+                        (self._active is not None and self._active.kind not in ("stop", "disconnect"))):
+                    self._shutdown_reject_locked("shutdown has unresolved or normal work")
+                if self._active is None and self._stop_request is None:
+                    break
+                remaining = real_deadline - monotonic()
+                if remaining <= 0:
+                    self._shutdown_reject_locked("shutdown management wait expired")
+                self._cv.wait(timeout=remaining)
+            pristine = self._pristine_locked()
+            if (self._connected or self._session is not None or self.interlock.session_id() is not None or
+                    (not pristine and (not self._disconnect_complete or self._stop_result is None or
+                     self._stop_result.confirmation is not StopConfirmation.CONFIRMED))):
+                self._shutdown_reject_locked("shutdown requires confirmed stop and disconnect")
+            if monotonic() >= real_deadline:
+                self._shutdown_reject_locked("shutdown deadline expired")
+            self._closing = True
+            self._cv.notify_all()
+        try:
+            self._worker.join(max(0, real_deadline-monotonic()))
+        except Exception as exc:
+            with self._cv:
+                self._shutdown_reject_locked("worker join failed")
+        with self._cv:
+            if self._worker.is_alive() or monotonic() >= real_deadline or self._shutdown_failed:
+                self._shutdown_reject_locked("worker termination not confirmed within deadline")
+            self._shutdown_complete = True
 
     def close_worker(self, timeout=2.0):
         """Test teardown only; never a device stop or recovery operation."""

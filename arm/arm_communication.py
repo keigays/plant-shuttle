@@ -180,17 +180,21 @@ class ArmCommunication:
                 self._active = req
                 req.accepted = True
             try:
-                if req.kind != "stop":
+                if req.kind not in ("stop", "disconnect"):
                     self._check(req)
                 result = req.fn(req)
                 with self._cv:
-                    if req.kind != "stop":
+                    if req.kind not in ("stop", "disconnect") and not (
+                            isinstance(result, MotionOutcome) and result.status is MotionStatus.FAILED):
                         self._check_locked(req)
                     if not req.future.done():
                         req.future.set_result(result)
             except Exception as exc:
                 with self._cv:
-                    if req.kind == "stop":
+                    if req.kind == "disconnect":
+                        if not req.future.done():
+                            req.future.set_exception(CommunicationError("disconnect failed", True))
+                    elif req.kind == "stop":
                         result = StopOutcome(True, StopSendStatus.UNKNOWN, StopConfirmation.UNKNOWN, "stop processing failed")
                         if self._stop_result is None:
                             self._stop_result = result
@@ -204,7 +208,7 @@ class ArmCommunication:
             finally:
                 with self._cv:
                     self._active = None
-                    if req.kind == "stop":
+                    if req.kind in ("stop", "disconnect"):
                         self._stop_request = None
                     self._cv.notify_all()
 
@@ -352,12 +356,6 @@ class ArmCommunication:
         try:
             return self._request(perform, "completion", cmd.deadline)
         except CommunicationError as exc:
-            # A known failure is latched before publication. Other failures remain unknown.
-            if exc.reason in ("command failed", "device fault"):
-                return MotionOutcome(MotionStatus.FAILED, exc.reason)
-            with self._cv:
-                if self._error and self._error[0] in ("command failed", "device fault"):
-                    return MotionOutcome(MotionStatus.FAILED, self._error[0])
             return MotionOutcome(MotionStatus.UNKNOWN, exc.reason)
 
     def _perform_stop(self, req):
@@ -418,7 +416,8 @@ class ArmCommunication:
             if not self._connected:
                 return
             # Reuse the single worker's priority slot; keep the normal-motion latch set.
-            if self._stop_request is not None or self._active is not None:
+            if not self._cv.wait_for(lambda: self._stop_request is None and self._active is None,
+                                     timeout=self.deadlines.communication):
                 raise CommunicationError("worker not idle", False)
             def perform(req):
                 self.backend.disconnect(req.deadline)
@@ -427,7 +426,7 @@ class ArmCommunication:
                         raise CommunicationError("disconnect deadline expired", True)
                     self._connected = False
                 return None
-            req = _Request(self.permit.generation,self.clock()+self.deadlines.communication,perform,Future(),"stop")
+            req = _Request(self.permit.generation,self.clock()+self.deadlines.communication,perform,Future(),"disconnect")
             self._stop_request = req
             self._cv.notify_all()
         try:

@@ -176,6 +176,16 @@ class CloseTests(unittest.TestCase):
         self.assertTrue(self.i.connected)
         self.assertTrue(self.i.arm_closing)
 
+    def test_B19_disconnect_none_not_success(self):
+        t=self.connect()
+        self.b.script("disconnect",None)
+        r=self.c.close(ticket=t)
+        self.assertFalse(r.ok)
+        self.assertIs(r.state,ArmState.FAULT)
+        self.assertFalse(self.com._shutdown_complete)
+        self.assertTrue(self.i.connected)
+        self.assertEqual(self.ops(),["connect","stop","disconnect"])
+
     def test_B10_shutdown_rejects_bad_timeout_and_missing_permission(self):
         for timeout in (False,0,-1,float("inf"),float("nan"),"1"):
             with self.assertRaises(ValueError): self.com.shutdown(timeout=timeout)

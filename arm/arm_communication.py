@@ -238,8 +238,6 @@ class ArmCommunication:
     def _check_locked(self, req):
         if self._closing or self._quarantined or self._error is not None:
             raise CommunicationError("normal request prohibited", req.accepted)
-        if req.real_deadline is not None and monotonic() >= req.real_deadline:
-            raise self._fail_locked("real-time operation deadline expired", req.accepted)
         proof_deadline = math.inf
         if self.permit is not None:
             valid = self.permit.valid(req.generation)
@@ -253,6 +251,8 @@ class ArmCommunication:
                 req.reservation.ticket, operation=req.reservation.operation)
         if not valid:
             raise self._fail_locked("permit invalid", req.accepted)
+        if req.real_deadline is not None and monotonic() >= req.real_deadline:
+            raise self._fail_locked("real-time operation deadline expired", req.accepted)
         if proof_deadline is None or self.clock() >= min(req.deadline, proof_deadline):
             raise self._fail_locked("required evidence deadline expired", req.accepted)
         if self.clock() >= req.deadline:
@@ -319,13 +319,25 @@ class ArmCommunication:
                 if req.future.done():
                     return req.future.result()
                 if self._active is req:
-                    self._quarantined = True
+                    # Active but not yet accepted may still be doing pure geometry.
+                    # A replaced owner has no outstanding backend side effect.
+                    if (req.reservation is None or self.interlock.current_ticket() == req.reservation.ticket or
+                            req.accepted or self.interlock.reservation_accepted(req.reservation)):
+                        self._quarantined = True
                 else:
                     try:
                         self._queue.remove(req)
                     except ValueError:
                         pass
-                error = self._fail_locked("communication deadline expired", req.accepted)
+                accepted = req.accepted or (req.reservation is not None and
+                    self.interlock.reservation_accepted(req.reservation))
+                current = self.interlock.current_ticket() if self.interlock is not None else None
+                if (req.reservation is not None and current != req.reservation.ticket and not accepted and
+                        self.interlock.fault_reason is None):
+                    self.interlock.cancel_reservation(req.reservation)
+                    error = CommunicationError("obsolete request deadline expired", False)
+                else:
+                    error = self._fail_locked("communication deadline expired", accepted)
                 if not req.future.done():
                     req.future.set_exception(error)
                 raise error

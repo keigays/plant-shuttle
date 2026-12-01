@@ -44,3 +44,6 @@ T05最終限定レビュー（Codex報告61de4f5）：残存指摘解消、実�
 - `python -m unittest discover -s tests -p test_motion_interlock.py -v`：37成功、0失敗、0スキップ（IL-01〜37）
 - `python -m unittest discover -s tests -p test_safety_manager.py -v`：35成功、0失敗、0スキップ（SM-01〜31と追加統合4件）
 仕様IDは179項目（T05新規96、回帰83）。一回の最終6スイート実行は183テストメソッド成功。T05競合スイートIL37件・SM35件をそれぞれ追加で3回反復し、各回成功。有限Event/Barrier待ち・joinを使用。競合反復を含む追加実行は216メソッド成功。IT-09は排他grant競合、IT-13/14は統括連携worker前後の失効、IT-15/16/17はAC-24/25/28およびIL-20、IT-18はSM-15で論理モック境界を確認。実機接続・操作、AGV通信、物理停止保証、T06/T08統合は未検証。
+
+## T05独立静的レビュー（2026-12-01）
+対象5ca85a018b6675671489c52dec9de338abdba4c4。重大4・重要5、テスト網羅性不足。詳細 docs/t05_implementation_review.md。183件および反復216件成功はCodex過去実測。今回は静的照合のみ、再現試験・再実行・実機操作なし。全仕様条件の検証完了は保留。

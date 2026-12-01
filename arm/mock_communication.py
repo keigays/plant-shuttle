@@ -76,6 +76,8 @@ class MockCommunication:
                                                  self.independently_stopped, self.unresolved))
 
     def disconnect(self, deadline):
+        """Explicit mock acknowledgement; scripted invalid responses stay invalid."""
         def normal(*_):
             self.connected = False
+            return True
         return self._run("disconnect", (deadline,), normal)

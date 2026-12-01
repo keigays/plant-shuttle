@@ -119,3 +119,9 @@ T06限定再レビュー対象1a286cb：静的レビューでR06-01〜04解消�
 
 ## T06-A試験準備（未実施）
 Codexの途中実装a3063e7相当では指定Python 3.14.10で既存210件成功との報告。ChatGPT引継ぎ後の変更は未実測。tests/test_t06_standby_evidence.pyのA01〜15（15メソッド）を追加。CT-25〜28、CI-08、CI-07の一部を下位統合モックで検証する予定。Controller全体のCT/CI完了を意味しない。関連既存AC/IL/SMおよび新規ファイルを指定環境で実行する。実機検証なし。
+
+## T06-Aユーザー実測（2026-12-02）
+対象4a1016660b8a9a542f738e0b6b15cf4c3158c6de、Windows PowerShell (plant-shuttle) 表示。コマンド python -m unittest discover -s tests -p "<各ファイル名>" -v。test_t06_standby_evidence.py 15件/0.022秒、test_arm_communication.py 38件/0.792秒、test_motion_interlock.py 37件/0.012秒は最終OK。test_safety_manager.py 44件/0.494秒は全個別okとRan 44 testsを確認、ログ末尾の最終OKは欠落。合計134個別ok、失敗/skip記載なし。今回ログにはsys.executable/version出力なし（以前の環境確認とは区別）。残り91件の回帰は今回未実行。
+
+## T06-B試験準備（未実施）
+tests/test_t06_close.py B01〜18作成。CT-31/32/33/37/38・CI-09関連の実モックworker/Interlock境界を検証予定。指定環境でB18、A15、既存210件を個別実行。実行結果・独立レビュー・実機検証なし。全CT/CI完了ではない。

@@ -5,7 +5,7 @@ from threading import Lock
 from arm.models import (ArmState, BatchResult, BatchStatus, FlowerTarget, MotionStatus,
                         OperationResult, PathStatus, PollinationResult, ResultStatus,
                         StopConfirmation, Vector3)
-from arm.pollination import Pollination
+from arm.pollination import Pollination, PollinationPreparationError
 from system.motion_interlock import CommandKind, MotionOwner, OperationKind
 
 
@@ -179,7 +179,9 @@ class ArmManager:
                 reason = str(exc) or "pollination batch interrupted"
                 stopped = self._stop(reason)
                 if active is not None:
-                    results.append(PollinationResult(active.flower_id, ResultStatus.UNKNOWN, reason))
+                    status = (ResultStatus.ABORTED_BEFORE_CONTACT if isinstance(exc, PollinationPreparationError)
+                              else ResultStatus.UNKNOWN)
+                    results.append(PollinationResult(active.flower_id, status, reason))
                 results.extend(PollinationResult(t.flower_id, ResultStatus.NOT_EXECUTED, reason)
                                for t in items[len(results):])
                 return BatchResult(BatchStatus.ABORTED, tuple(results), stopped.state, False, reason)

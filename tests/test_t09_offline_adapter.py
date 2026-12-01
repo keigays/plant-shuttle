@@ -277,6 +277,29 @@ class OfflineAdapterTests(unittest.TestCase):
             c.send_move(SEGMENT,ticket=t,segment_authorization=auth)
         self.assertEqual(len(writes(tr,MOVE)),1)
 
+    def test_OA05_revocation_during_index_query_blocks_next_write(self):
+        clock,tr,a,i,c,t = self.worker()
+        auth = self.authorize(clock,tr,i,c,t)
+        entered,resume = Event(),Event()
+        tr.script(index_plan(7,gate=(entered,resume)),plan(STOP,1))
+        thread,result = self.background(lambda:c.send_move(
+            SEGMENT,ticket=t,segment_authorization=auth))
+        try:
+            self.assertTrue(entered.wait(.4))
+            self.assertEqual(i.snapshot().accepted,1)
+            i.revoke("test revoke between exchanges")
+        finally:
+            resume.set()
+            thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(result),1)
+        self.assertIsInstance(result[0],CommunicationError)
+        self.assertIs(c.request_stop().confirmation,StopConfirmation.UNKNOWN)
+        self.assertEqual(len(writes(tr,INDEX)),1)
+        self.assertEqual(writes(tr,MOVE),[])
+        self.assertEqual(len(writes(tr,STOP)),1)
+        self.blocked(i,c)
+
     def test_OA05_partial_write_and_missing_response(self):
         for kwargs in ({"written":2},{"chunks":()}):
             with self.subTest(failure=kwargs):
@@ -367,6 +390,21 @@ class OfflineAdapterTests(unittest.TestCase):
         before = list(tr.log)
         self.assertIs(c.read_completion(token,ticket=t).status,MotionStatus.UNKNOWN)
         self.assertEqual(tr.log,before)
+
+    def test_OA07_later_worker_observation_must_agree_with_completion(self):
+        for later in (status_plan(TARGET,motion=1),status_plan(ORIGIN),
+                      status_plan(TARGET,motion=2)):
+            with self.subTest(later=later):
+                clock,tr,a,i,c,t = self.worker()
+                auth=self.authorize(clock,tr,i,c,t)
+                tr.script(index_plan(7),movement_plan(8))
+                token=c.send_move(SEGMENT,ticket=t,segment_authorization=auth)
+                tr.script(index_plan(8),status_plan(TARGET),later,plan(STOP,1))
+                self.assertIs(c.read_completion(token,ticket=t).status,MotionStatus.UNKNOWN)
+                self.assertIs(c.request_stop().confirmation,StopConfirmation.UNKNOWN)
+                self.assertGreater(i.snapshot().unresolved+i.snapshot().accepted,0)
+                self.assertEqual(len(writes(tr,MOVE)),1)
+                self.blocked(i,c)
 
     def test_OA07_rollback_advance_pose_fault_and_stale_status(self):
         cases = (

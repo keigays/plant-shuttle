@@ -6,14 +6,18 @@ from unittest.mock import patch
 
 import test_pollination as pollination_tests
 from arm.arm_manager import ArmManager
-from arm.models import (ArmState, BatchStatus, OperationResult, ResultStatus, Vector3)
+from arm.models import (ArmState, BatchStatus, MotionPhase, OperationResult, Pose, ResultStatus, Vector3)
+from arm.workspace import AABB
 
 
 class ManagerTests(unittest.TestCase):
     def setUp(self):
+        self.prepare()
+
+    def prepare(self, obstacles=(), matcher=None):
         fixture = pollination_tests.PollinationTests()
         self.addCleanup(fixture.doCleanups)
-        fixture.prepare()
+        fixture.prepare(obstacles=obstacles, matcher=matcher)
         self.fx = fixture.fx
         self.flow = fixture.flow
         self.target = fixture.target
@@ -33,21 +37,29 @@ class ManagerTests(unittest.TestCase):
         self.queue_flower()
         self.queue_flower()
         self.fx.scripted_command()
-        result = self.manager.pollinate_batch([self.target, replace(self.target, flower_id=2)])
+        result = self.manager.pollinate_batch([self.target, replace(self.target, flower_id=2, position=Vector3(2, 2, 0))])
         self.assertIs(result.status, BatchStatus.FINISHED)
         self.assertEqual([r.flower_id for r in result.results], [17, 2])
         self.assertTrue(all(r.status is ResultStatus.COMPLETED for r in result.results))
         self.assertTrue(result.standby_confirmed)
         self.assertIsNone(self.fx.i.current_ticket())
+        motions = [entry[1] for entry in self.fx.submits() if entry[1] is not None]
+        self.assertEqual([step.phase for step in motions].count(MotionPhase.STANDBY), 1)
+        self.assertIs(motions[-1].phase, MotionPhase.STANDBY)
+        self.assertEqual(motions[10].command_pose.z, motions[11].command_pose.z)
+        self.assertNotEqual(motions[1].command_pose.y, motions[11].command_pose.y)
 
     def test_skip_then_complete(self):
         self.initialize()
         self.queue_flower()
         self.fx.scripted_command()
         far = replace(self.target, flower_id=8, position=Vector3(30,1,0))
-        result = self.manager.pollinate_batch([far, self.target])
+        high = replace(self.target, flower_id=9, position=Vector3(2,1,9))
+        before = len(self.fx.submits())
+        result = self.manager.pollinate_batch([far, high, self.target])
         self.assertIs(result.status, BatchStatus.FINISHED)
-        self.assertEqual([r.status for r in result.results], [ResultStatus.UNREACHABLE, ResultStatus.COMPLETED])
+        self.assertEqual([r.status for r in result.results], [ResultStatus.UNREACHABLE, ResultStatus.UNREACHABLE, ResultStatus.COMPLETED])
+        self.assertEqual(len(self.fx.submits()) - before, 11)
 
     def test_invalid_and_missing_permission(self):
         self.initialize()
@@ -89,7 +101,8 @@ class ManagerTests(unittest.TestCase):
                 self.assertIs(self.manager.get_state(), ArmState.BUSY)
                 self.assertIs(self.manager.pollinate_batch([self.target]).status, BatchStatus.REJECTED)
                 stopped = self.manager.stop()
-                self.assertIs(stopped.state, ArmState.STOPPED if stopped.ok else ArmState.FAULT)
+                self.assertTrue(stopped.ok, stopped.reason)
+                self.assertIs(stopped.state, ArmState.STOPPED)
             finally:
                 resume.set()
                 thread.join(4)
@@ -120,10 +133,47 @@ class ManagerTests(unittest.TestCase):
     def test_plan_failure_before_submit_preserves_no_contact(self):
         self.initialize()
         before = list(self.fx.submits())
-        high = replace(self.target, position=Vector3(2, 1, 9))
-        result = self.manager.pollinate_batch([high, replace(self.target, flower_id=3)])
+        with patch.object(self.flow, "generate_path", side_effect=ValueError("invalid current orientation")):
+            result = self.manager.pollinate_batch([self.target, replace(self.target, flower_id=3)])
         self.assertIs(result.status, BatchStatus.ABORTED)
         self.assertEqual([row.status for row in result.results],
                          [ResultStatus.ABORTED_BEFORE_CONTACT, ResultStatus.NOT_EXECUTED])
         self.assertEqual(self.fx.submits(), before)
+        self.assertIsNone(self.fx.i.grant_agv())
+
+    def test_midpath_geometry_refusal_aborts_instead_of_skipping(self):
+        box = AABB(Vector3(1.6,1.6,4.8), Vector3(1.9,1.9,5.2))
+        def matcher(a, b):
+            return a.x == b.x and abs(a.y-b.y) <= 2 and a.z == b.z and a.r == b.r
+        self.prepare(obstacles=(box,), matcher=matcher)
+        self.initialize()
+        before = len(self.fx.submits())
+        self.fx.scripted_command(actual=Pose(0,2,5,0))
+        result = self.manager.pollinate_batch([self.target, replace(self.target, flower_id=3)])
+        self.assertIs(result.status, BatchStatus.ABORTED)
+        self.assertEqual([row.status for row in result.results],
+                         [ResultStatus.ABORTED_BEFORE_CONTACT, ResultStatus.NOT_EXECUTED])
+        self.assertEqual(len(self.fx.submits()) - before, 1)
+        self.assertIsNotNone(self.fx.i.fault_reason)
+        self.assertIsNone(self.fx.i.grant_agv())
+
+    def test_contact_completion_unknown_blocks_restart(self):
+        self.initialize()
+        before = len(self.fx.submits())
+        for _ in range(3):
+            self.fx.scripted_command()
+        self.fx.b.independently_stopped = False
+        self.fx.b.script("submit", None)
+        result = self.manager.pollinate_batch([self.target, replace(self.target, flower_id=3)])
+        self.assertIs(result.status, BatchStatus.ABORTED)
+        self.assertEqual([row.status for row in result.results],
+                         [ResultStatus.UNKNOWN, ResultStatus.NOT_EXECUTED])
+        self.assertIs(self.manager.get_state(), ArmState.FAULT)
+        self.assertEqual(len(self.fx.submits()) - before, 4)
+        after = list(self.fx.submits())
+        self.assertFalse(self.manager.initialize().ok)
+        self.assertFalse(self.manager.move_to_standby().ok)
+        self.assertFalse(self.manager.can_pollinate(self.target))
+        self.assertIs(self.manager.pollinate_batch([self.target]).status, BatchStatus.REJECTED)
+        self.assertEqual(self.fx.submits(), after)
         self.assertIsNone(self.fx.i.grant_agv())

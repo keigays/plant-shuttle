@@ -111,11 +111,15 @@ class ArmController:
         return self.communication.read_pose_evidence(ticket=ticket, deadline=deadline)
 
     def get_pose(self, *, ticket):
+        if self._closed or self._close_failed:
+            raise CommunicationError("controller closed or close failed", False)
         if not self.interlock.validate(ticket, CommandKind.READ_POSE):
             raise CommunicationError("pose ticket invalid", False)
         return self._pose(ticket, self.clock()+self.policy.operation_timeout).pose
 
     def check_path(self, path, *, ticket):
+        if self._closed or self._close_failed:
+            return PathDecision(PathStatus.UNKNOWN, "controller closed or close failed")
         if type(path) is not MotionPath or not self.interlock.validate(ticket, CommandKind.READ_POSE):
             return PathDecision(PathStatus.UNKNOWN, "invalid path or ticket")
         return self.workspace.check_path(path, self.get_pose(ticket=ticket))
@@ -164,6 +168,9 @@ class ArmController:
             raise CommunicationError("stop requested", True)
 
     def move_to(self, segment, *, ticket):
+        if self._closed or self._close_failed:
+            d = PathDecision(PathStatus.UNKNOWN, "controller closed or close failed")
+            return SegmentExecution(d, MotionOutcome(MotionStatus.UNKNOWN, d.reason), False)
         if not self._gate.acquire(False):
             d=PathDecision(PathStatus.UNKNOWN,"controller busy")
             return SegmentExecution(d,MotionOutcome(MotionStatus.UNKNOWN,"controller busy"),False)
@@ -174,6 +181,9 @@ class ArmController:
     def execute_path(self, path, *, ticket):
         if type(path) is not MotionPath:
             raise TypeError("path must be MotionPath")
+        if self._closed or self._close_failed:
+            d = PathDecision(PathStatus.UNKNOWN, "controller closed or close failed")
+            return PathExecution(d, len(path.segments), (), False, d.reason)
         if not self._gate.acquire(False):
             d=PathDecision(PathStatus.UNKNOWN,"controller busy"); return PathExecution(d,len(path.segments),(),False,d.reason)
         try:
@@ -193,6 +203,8 @@ class ArmController:
         finally: self._gate.release()
 
     def initialize(self, *, ticket):
+        if self._closed or self._close_failed:
+            return OperationResult(False, ArmState.DISCONNECTED if self._closed else ArmState.FAULT, "controller closed or close failed")
         if not self._gate.acquire(False): return OperationResult(False,ArmState.FAULT,"controller busy")
         try:
             dl,rd=self._deadline()
@@ -224,6 +236,8 @@ class ArmController:
         return OperationResult(False,ArmState.FAULT,"standby evidence publisher required")
 
     def move_to_standby(self, *, ticket):
+        if self._closed or self._close_failed:
+            return OperationResult(False, ArmState.DISCONNECTED if self._closed else ArmState.FAULT, "controller closed or close failed")
         if not self._gate.acquire(False): return OperationResult(False,ArmState.FAULT,"controller busy")
         try:
             dl,rd=self._deadline(); return self._move_standby(ticket,dl,rd)

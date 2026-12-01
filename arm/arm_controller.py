@@ -405,6 +405,8 @@ class ArmController:
         except Exception as exc:
             reason = self._reason(exc)
             self._stop_failure(ticket,reason)
+            if not results:
+                pre = PathDecision(PathStatus.UNKNOWN,reason)
             return PathExecution(pre,count,tuple(results),False,reason)
         finally:
             self._gate.release()

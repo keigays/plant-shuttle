@@ -72,3 +72,6 @@ StatusEvidence（frozen dataclass）: evidence_id:str, monitor_id:str, reservati
 4. monitorは共有ロックでaccept_status_evidenceを実行。開始contextと現状態の世代/環境/設定/セッション/全発行元epoch/採用済みsequence/証拠revisionの一致、サンプルのmonitor_id/reservation_id/発行記録/ticket一致、source_epoch一致、source_sequence>開始時採用済みsequence（Noneなら初回可）、started_at<=observed_at<=now<valid_until、now<context.deadlineをすべて検証。別監視や再利用を拒否。同一時刻でもsequenceは厳密増加。採用時のみ最新状態証拠・採用済みsequence・証拠revisionを一度更新しcontextを消費。姿勢証拠は別ストリームとし、この監視で暗黙に更新しない。
 5. 監視成功は上記照合に加えconnected=True、fault=False、motionが既知、現目的に必要な姿勢・安全条件が有効な場合のみ。異常サンプルは正常証拠として採用せず、現行ARM券が有効な監視中ならrevokeし停止要求。旧券が正常終了し別ownerになった場合は旧監視をFalseで終了し、旧サンプルだけで新ownerを失効させない。ただし受付済み通信の未解消・実際の通信異常は独立に双方禁止（releaseは未解消時に成功不可）。既ラッチの解除・期限延長は禁止。
 6. 同時monitorは同一context・絶対期限・結果を共有。失敗/終了時にcontextと未採用発行記録を無効化。遅延結果からの再発行・採用禁止。通信やFuture待機は共有ロック外。監視用APIはT05で実装・検証するが、実機ポート/停止/監視周期の保証は別ゲート。
+
+## 最終レビュー対応・実装契約（承認済み）
+必要証拠の期限は目的別に、共通条件（AGV停止・環境・設定・起動承認等のうち期限付きの全証拠）、STANDBYでは位置基準と経路条件、POLLINATIONではさらに校正・花座標鮮度を加えた集合の最短期限とする。INITIALIZEの移動では位置基準・区間承認も必須。未取得・不明・期限切れの必須証拠を集合から除外して許可しない。静的設定の有効性も別途必須。監視のvalid_untilには監視対象の目的に対応する全必要証拠の期限を含める。read_status_evidenceは失敗時CommunicationErrorを送出し、正常証拠や代替DeviceStatusを返さない。旧券の事前拒否と現在動作の異常失効を区別する。実機期限値はTBD。

@@ -1,5 +1,7 @@
 """T04 mock-only contract tests. No hardware imports or connections."""
 import unittest
+import subprocess
+import sys
 from threading import Event, Thread
 from arm.arm_communication import ArmCommunication, Deadlines
 from arm.communication_backend import CommunicationError, MockPermit, Evidence, Observation, StopEvidence
@@ -57,6 +59,8 @@ class CommunicationTests(unittest.TestCase):
             ArmCommunication()
         c,b,p,k = self.make(connect=False)
         self.assertEqual(b.log,[])
+        check = subprocess.run([sys.executable, '-c', 'import sys; import arm.arm_communication; assert not any(n.split(chr(46))[0] in ("pydobot", "serial") for n in sys.modules)'], capture_output=True, text=True, timeout=10)
+        self.assertEqual(check.returncode, 0, check.stderr)
 
     def test_ac02(self):
         c,b,p,k = self.make(grant=False,connect=False)
@@ -275,9 +279,30 @@ class CommunicationTests(unittest.TestCase):
 
     def test_ac26(self):
         c,b,p,k=self.make()
-        old=p.generation
-        p.grant()
-        self.assertFalse(p.valid(old))
+        entered,release=Event(),Event()
+        def wait_observe(s,d):
+            entered.set()
+            if not release.wait(2):
+                raise RuntimeError("test timeout")
+            return Observation(s,k(),DeviceStatus(True,b.pose,DeviceMotion.STOPPED,False))
+        b.script("observe",wait_observe)
+        t1,r1=self.background(c.read_pose)
+        t2=None
+        try:
+            self.assertTrue(entered.wait(1))
+            old=p.generation
+            t2,r2=self.background(lambda:c.send_move(SEG))
+            with c._cv:
+                self.assertTrue(c._cv.wait_for(lambda:any(r.kind=="submit" for r in c._queue),timeout=1))
+                p.grant()
+                self.assertFalse(p.valid(old))
+        finally:
+            release.set()
+            self.join(t1)
+            if t2 is not None:
+                self.join(t2)
+        self.assertIsInstance(r2[0],CommunicationError)
+        self.assertFalse(self.operations(b,"submit"))
 
     def test_ac27(self):
         c,b,p,k=self.make()
@@ -336,7 +361,6 @@ class CommunicationTests(unittest.TestCase):
         self.assertIsNone(c.last_error())
         b.script("connect",False)
         self.assertFalse(c.connect())
-        before=len(b.log)
         error=c.last_error()
         reason=error.reason
         error.reason="modified"
@@ -344,6 +368,10 @@ class CommunicationTests(unittest.TestCase):
         self.assertFalse(c.connect())
         self.assertEqual(c.last_error().reason,reason)
         self.assertEqual(len(self.operations(b,"connect")),1)
+        c.request_stop()
+        before=len(b.log)
+        c.last_error()
+        self.assertEqual(len(b.log),before)
 
     def test_ac32(self):
         c,b,p,k=self.make(grant=False,connect=False)
@@ -399,6 +427,14 @@ class CommunicationTests(unittest.TestCase):
             b.fault=fault
             self.assertIs(c.read_completion(t).status,expected)
             self.assertTrue(c.both_blocked)
+        c,b,p,k=self.make()
+        t=self.completed(c,b)
+        k.advance(2)
+        self.assertIs(c.read_completion(t).status,M.UNKNOWN)
+        c,b,p,k=self.make()
+        t=self.completed(c,b)
+        p.revoke()
+        self.assertIs(c.read_completion(t).status,M.UNKNOWN)
 
     def test_ac38(self):
         c,b,p,k=self.make()

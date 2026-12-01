@@ -12,3 +12,6 @@ T01初回レビュー（Codex報告）：要求消失なし、重大1・重要2�
 対象：feature/t02-arm-models。レビュー時点の実装コミット：5a5b983d50556ef87fd78152c41f8b8e77732d5f。Python：Anaconda plant-shuttle、Python 3.14.10（sys.executableを確認）。
 コマンド：`python -m unittest discover -s tests -p test_arm_models.py -v`（plant-shuttle環境のpython.exeを明示指定）。結果：40テスト実行、成功40、失敗0、スキップ0。実機・通信・既存技術検証スクリプトの実行なし。
 独立レビューでモデル実装に仕様不一致なし。MD-39は全14データクラスを対象にfrozen属性を検証していることを確認。実装修正なし。IT-13〜20・実機検証は後工程のため未実行。
+
+## T03（2026-12-01）
+ソースアーカイブの静的確認済み。現行環境とのハッシュ照合、設計レビュー、AC-01〜30/MC-01〜05、IT-13〜20は未実施。メーカー通信PDFはテキストで確認、画像取得失敗。API Description全文取得はタイムアウト。実機接続・Pythonによる機器操作なし。MDの既存結果40件成功はT02の記録でありT04回帰は未実施。

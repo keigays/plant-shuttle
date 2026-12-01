@@ -35,7 +35,7 @@
 | Pollination（受粉動作） | pollination.py | 花位置からブラシ補正済み指令経路を生成し移動を依頼 |
 | ArmController（アーム制御） | arm_controller.py | 初期化・移動・速度・完了確認・待機位置移動 |
 | WorkspaceChecker（可動範囲判定） | workspace.py | 指令姿勢と移動経路の許可判定 |
-| ArmCommunication（アーム通信） | arm_communication.py | pydobotの呼び出し・実機通信・状態取得 |
+| ArmCommunication（アーム通信） | arm_communication.py | 通信境界・状態取得。モック先行承認済み、実機方式は保留 |
 | SafetyManager（安全管理） | safety_manager.py | 停止要求・異常監視・停止結果確認 |
 | PollinationResult（受粉結果） | models.py | 花ID・結果・理由の保持（他のデータ型も同居） |
 
@@ -281,3 +281,6 @@ stop_timeout_s: null
 ## T01レビュー対応
 - 指令受付と許可失効の競合はIF-057に従う。論理受付後の物理送信は取り消せるとは限らない。停止優先・遅延送信の解消・有限期限を検証し、未確認なら実機運用禁止。
 - 花別終端結果とstop()公開結果の変換は arm_models_design.md の表を正とする。接触前中断で退避未確認でもバッチ中断・AGV禁止。物理停止確認後も異常ラッチを維持する。
+
+## T05詳細設計案
+workspace_design.md と safety_manager_design.md を参照。仮想直線・閉AABB判定はモック専用で、実機の全リンク・工具の衝突検証とは異なる。統括の明示券・新鮮な証拠・経路再判定を連携する。未確定実機数値は従来どおりTBD。

@@ -160,3 +160,6 @@ ArmController ..> MotionOutcome
 - 公開型は外部仕様書、内部型のフィールド・不変条件は arm_models_design.md を正とする。実機APIへの対応はTBD。
 
 T01追補：ArmManagerが花別終端結果・StopOutcomeからOperationResultへの変換を担当する。変換表は arm_models_design.md。ArmCommunicationの通常指令受付はIF-057の世代検証・単一通信実行者を経由する。許可管理クラスの具体的APIはT03/T05で設計する。
+
+## T05詳細設計への参照
+WorkspaceCheckerの判定契約は workspace_design.md、SafetyManagerと統括所有のMotionInterlockは safety_manager_design.md を参照。既存公開ArmManager APIを維持。T04通信境界への明示券・予約連携の具体APIはレビューで確定する設計案。実機通信方式・実機判定器は別ゲート。

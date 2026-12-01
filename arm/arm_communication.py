@@ -746,6 +746,10 @@ class ArmCommunication:
             if (self._stop_result is None or self._stop_result.confirmation is not StopConfirmation.CONFIRMED
                 or self._command is not None or self._quarantined or not prohibited):
                 raise CommunicationError("safe disconnect conditions not established", False)
+            if self.interlock is not None and self.interlock.arm_closing:
+                snap = self.interlock.snapshot()
+                if snap.reservations or snap.accepted or snap.unresolved or self._active_command is not None:
+                    raise CommunicationError("unresolved ledger prevents disconnect", True)
             if not self._connected and self._session is None:
                 return
             # Reuse the single worker's priority slot; keep the normal-motion latch set.
@@ -754,6 +758,11 @@ class ArmCommunication:
                 raise CommunicationError("worker not idle", False)
             if self._closing or self._shutdown_failed:
                 raise CommunicationError("communication closing", False)
+            if self.interlock is not None and self.interlock.arm_closing:
+                snap = self.interlock.snapshot()
+                if (snap.reservations or snap.accepted or snap.unresolved or self._quarantined or
+                        self._command is not None or self._active_command is not None):
+                    raise CommunicationError("unresolved ledger prevents disconnect", True)
             if not self._connected and self._session is None:
                 return
             def perform(req):
@@ -781,10 +790,21 @@ class ArmCommunication:
         except FutureTimeout:
             with self._cv:
                 self._quarantined = True
+                if self.interlock is not None and self.interlock.arm_closing:
+                    self._shutdown_failed = True
                 error = CommunicationError("disconnect deadline expired", True)
                 if not req.future.done():
                     req.future.set_exception(error)
             raise error
+
+    def seal_failed_close(self):
+        """Keep an authorized failed close irreversible; no new management I/O."""
+        with self._cv:
+            if self.interlock is None or not self.interlock.arm_closing:
+                raise CommunicationError("close not authorized", False)
+            self._shutdown_failed = True
+            self._closing = True
+            self._cv.notify_all()
 
     def _shutdown_reject_locked(self, reason):
         # Once the authorized close path fails, never reopen management I/O.

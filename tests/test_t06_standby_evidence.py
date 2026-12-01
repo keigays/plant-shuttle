@@ -5,7 +5,7 @@ from threading import Event, Thread
 
 from arm.arm_communication import ArmCommunication, Deadlines
 from arm.mock_communication import ManualClock, MockCommunication
-from arm.models import Pose, DeviceMotion, MotionSegment, MotionPhase, MotionStatus
+from arm.models import Pose, DeviceMotion, MotionSegment, MotionPhase, MotionStatus, CommandToken
 from arm.safety_manager import SafetyManager, SafetyPolicy
 from arm.workspace import AxisRange, WorkspaceLimits, WorkspacePolicy, WorkspaceChecker, SegmentAuthorizationIssuer
 from system.motion_interlock import MotionInterlock, MotionOwner, OperationKind, TimedEvidence
@@ -200,6 +200,74 @@ class StandbyEvidenceTests(unittest.TestCase):
         self.com.read_pose_evidence(ticket=self.t)
         self.assertFalse(self.i.standby_confirmed())
         self.assertFalse(self.i.release(self.t))
+
+    def test_A12_agv_start_invalidates_old_environment_proof(self):
+        self.assertTrue(self.publish())
+        self.assertTrue(self.i.release(self.t))
+        self.agv_ready()
+        ticket = self.i.grant_agv()
+        self.assertIsNotNone(ticket)
+        old_environment = self.i.environment_revision
+        token = CommandToken("agv", 1)
+        reservation = self.i.reserve_agv_start(ticket, deadline=self.clock()+0.1, command_token=token)
+        self.assertIsNotNone(reservation)
+        self.assertTrue(self.i.accept_agv_start(reservation))
+        new_environment = f"{old_environment}:{self.i.generation+1}"
+        continuation = {
+            name: TimedEvidence(True, self.clock(), self.clock()+1, new_environment,
+                                self.i._evidence_epochs.get(name, "agv"))
+            for name in self.i.AGV_CONTINUATION_REQUIRED
+        }
+        continued = self.i.start_agv_motion(ticket, reservation, token,
+                                           continuation_evidence=continuation)
+        self.assertIsNotNone(continued)
+        self.assertNotEqual(self.i.environment_revision, old_environment)
+        self.assertFalse(self.i.standby_confirmed())
+        self.assertTrue(all(name not in self.i._evidence for name in self.i.ARM_END_REQUIRED))
+        self.assertTrue(self.i.validate_agv_continuation(continued))
+        self.assertIsNone(self.i.grant_arm(OperationKind.STANDBY))
+
+    def test_A13_old_pair_cannot_republish_after_invalidation(self):
+        p, q = self.observe()
+        self.assertTrue(self.publish(p, q, until=self.clock()+0.05))
+        self.i.set_evidence_epoch(self.i.ARM_END_REQUIRED[0], self.i.session_id())
+        self.assertFalse(self.i.standby_confirmed())
+        self.assertFalse(self.publish(p, q))
+        # One new status is not enough: both observations must be new.
+        self.assertTrue(self.s.monitor())
+        self.assertTrue(self.com.wait_until_idle(1))
+        self.assertFalse(self.publish(p, self.i.latest_status_evidence()))
+        p2, q2 = self.observe()
+        self.assertTrue(self.publish(p2, q2))
+
+    def test_A14_status_must_follow_pose_even_at_same_clock_time(self):
+        self.assertTrue(self.s.monitor())
+        q = self.i.latest_status_evidence()
+        p = self.com.read_pose_evidence(ticket=self.t)
+        self.assertTrue(self.com.wait_until_idle(1))
+        self.assertEqual(p.observed_at, q.observed_at)
+        self.assertFalse(self.publish(p, q))
+        self.assertTrue(self.s.monitor())
+        self.assertTrue(self.com.wait_until_idle(1))
+        self.assertTrue(self.publish(p, self.i.latest_status_evidence()))
+
+    def test_A15_actual_move_completion_requires_new_observations(self):
+        p, q = self.observe()
+        limits = WorkspaceLimits(AxisRange(-10,10), AxisRange(-10,10), AxisRange(-10,10), AxisRange(-180,180))
+        issuer = SegmentAuthorizationIssuer(self.i, WorkspaceChecker(WorkspacePolicy(
+            limits, (), 0, 5, (MotionPhase.STANDBY,), self.i.policy_revision)))
+        seg = MotionSegment(self.target, 1, MotionPhase.STANDBY)
+        auth = issuer.issue(self.t, p, seg, valid_until=self.clock()+1)
+        self.assertIsNotNone(auth)
+        token = self.com.send_move(seg, ticket=self.t, segment_authorization=auth)
+        self.b.command_status[token] = MotionStatus.COMPLETED
+        self.assertEqual(self.com.read_completion(token, ticket=self.t).status, MotionStatus.COMPLETED)
+        self.assertTrue(self.com.wait_until_idle(1))
+        self.assertFalse(self.publish(p, q))
+        p2, q2 = self.observe()
+        self.assertTrue(self.publish(p2, q2))
+        self.assertTrue(self.i.release(self.t))
+        self.assertTrue(self.i.standby_confirmed())
 
 
 if __name__ == "__main__":

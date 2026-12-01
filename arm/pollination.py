@@ -47,6 +47,10 @@ class PollinationExecution:
     path_result: PathExecution
 
 
+class PollinationPreparationError(ValueError):
+    """No movement for the current flower has been submitted."""
+
+
 class Pollination:
     def __init__(self, controller: ArmController, policy: MockPollinationPolicy):
         if type(controller) is not ArmController or type(policy) is not MockPollinationPolicy:
@@ -90,8 +94,11 @@ class Pollination:
         if (type(ticket) is not PermitTicket or ticket.owner is not MotionOwner.ARM or
                 ticket.kind is not OperationKind.POLLINATION or
                 ticket != self.controller.interlock.current_ticket()):
-            raise ValueError("current pollination ticket required")
-        path = self.generate_path(target, self.controller.get_pose(ticket=ticket))
+            raise PollinationPreparationError("current pollination ticket required")
+        try:
+            path = self.generate_path(target, self.controller.get_pose(ticket=ticket))
+        except Exception as exc:
+            raise PollinationPreparationError(str(exc) or "pollination preparation failed") from exc
         result = self.controller.execute_path(path, ticket=ticket)
         contact = any(segment.phase in (MotionPhase.POLLEN_CONTACT, MotionPhase.STROKE)
                       and step.acceptance_may_have_occurred

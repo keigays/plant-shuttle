@@ -167,3 +167,9 @@ T06はPR #8でmain反映済み。設計PR #9を承認範囲内でマージ。`ar
 
 ## T07 モック実測・完了判定（2026-12-02）
 対象 `3d4139eac7edef7c0d5f70ba4fce24f46d5b9ab0`。ユーザー提供のWindows / Anaconda plant-shuttle / Python 3.14.10ログを確認。`unittest discover -s tests -p <filename> -v` で12ファイル301件成功。追加反復はP07 7、AC38、IL37、SM44、Controller統合44、close21を各3回実行し573件成功。計874件、30実行すべてOK・ExitCode 0。P07-01〜07は補正・接近と退避・入力拒否・事前拒否・接触受理可能性・統合正常系・途中失敗分類を確認。自己レビューでマージを妨げる未解決指摘なし。独立レビュー、実機の物理接触・受粉効果は未検証。
+
+## T08 初回実測と自己レビュー（2026-12-02）
+指定Anaconda Python 3.14.10、`tests/run_t08_mock.ps1`、対象 `1e32087c3e34a0871a5886d4ed3106a6b8bc26b8`。全回帰308件＋追加反復594件＝902件成功、34実行すべてOK・ExitCode 0。自己レビューで経路生成中の失敗でも当該花をUNKNOWNにする分岐を確認。IF-058に従い、経路をControllerに渡す前と確認できる例外をABORTED_BEFORE_CONTACTに分類する。実行以降の原因不明例外はUNKNOWNを維持。回帰試験を1件追加、修正後309＋597＝906件は未実測。独立レビューなし、マージ保留。
+
+## T08 モック再実測・完了判定（2026-12-02）
+実測対象 `9a7a572e6e32fbd959677019050a53ce0fa7e827`。Windowsの指定Anaconda plant-shuttle / Python 3.14.10で `tests/run_t08_mock.ps1` を実行。全回帰13スイート309件、7スイート各3回の追加反復597件、計906件成功。全34実行がOK・ExitCode 0。経路生成失敗時の当該花ABORTED_BEFORE_CONTACT、後続NOT_EXECUTED、追加送信なし、AGV許可拒否を検査する新規試験を含む。初回902件とは別記録。自己レビューでモック実装の完了・マージ可と判定。独立レビュー・実機検証は未実施。AGV移動後の新環境で待機証拠を再取得する方法は未確定。

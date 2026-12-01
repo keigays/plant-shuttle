@@ -5,7 +5,7 @@ import math
 from threading import RLock
 from uuid import uuid4
 
-from arm.models import CommandToken, DeviceStatus, DeviceMotion, MotionSegment, Pose, PathDecision
+from arm.models import CommandToken, DeviceStatus, DeviceMotion, MotionSegment, Pose, PathDecision, PathStatus
 
 
 def _text(v, name):
@@ -138,6 +138,7 @@ class Reservation:
     authorization_id: str | None
     deadline: float
     command_token: CommandToken | None = None
+    monitor_id: str | None = None
 
     def __post_init__(self):
         _text(self.reservation_id, "reservation_id")
@@ -148,6 +149,8 @@ class Reservation:
         object.__setattr__(self, "deadline", _time(self.deadline, "deadline"))
         if self.command_token is not None and type(self.command_token) is not CommandToken:
             raise TypeError("command_token must be CommandToken or None")
+        if self.monitor_id is not None:
+            _text(self.monitor_id, "monitor_id")
 
 
 @dataclass(frozen=True)
@@ -230,8 +233,14 @@ class MotionInterlock:
         OperationKind.STANDBY: ("position_reference", "route_approved"),
         OperationKind.POLLINATION: ("position_reference", "route_approved", "calibration", "flower_fresh"),
     }
-    AGV_REQUIRED = ("agv_standby_confirmed", "agv_position_valid", "agv_stopped",
+    AGV_REQUIRED = ("arm_standby_confirmed", "arm_position_valid", "arm_stopped",
+                    "arm_fault_clear", "agv_position_valid", "agv_stopped",
                     "agv_fault_clear", "agv_safety_ready")
+    AGV_CONTINUATION_REQUIRED = ("environment", "configuration", "agv_motion_confirmed",
+                                 "agv_fault_clear", "agv_safety_ready")
+    ARM_END_REQUIRED = ("arm_standby_confirmed", "arm_position_valid", "arm_stopped", "arm_fault_clear")
+    AGV_END_REQUIRED = ("environment", "configuration", "arm_standby_confirmed", "arm_position_valid", "arm_fault_clear",
+                        "agv_position_valid", "agv_stopped", "agv_fault_clear")
 
     def __init__(self, *, clock, environment_revision="virtual-0", policy_revision="virtual-0",
                  evidence_ttl=30.0, status_ttl=2.0):
@@ -258,7 +267,10 @@ class MotionInterlock:
         self._unresolved = {}
         self._auth = {}
         self._auth_reserved = set()
+        self._auth_checkers = {}
+        self._workspace_policy = None
         self._listeners = []
+        self._release_listeners = []
         self._communication = None
         self._pose_latest = None
         self._pose_epoch = None
@@ -268,8 +280,10 @@ class MotionInterlock:
         self._status_sequence = -1
         self._status_issued = {}
         self._status_adopted = -1
+        self._status_latest = None
         self._monitor_contexts = {}
         self._session_id = None
+        self._agv_started = False
 
     @staticmethod
     def _positive(value, name):
@@ -283,7 +297,7 @@ class MotionInterlock:
         with self.sync_lock:
             return self._session_id is not None
 
-    def subscribe_revocation(self, callback):
+    def subscribe_revocation(self, callback, release_callback=None):
         if not callable(callback):
             raise TypeError("callback must be callable")
         with self.sync_lock:
@@ -291,11 +305,39 @@ class MotionInterlock:
                 raise ValueError("only one communication boundary may subscribe")
             self._communication = callback.__self__ if hasattr(callback, "__self__") else callback
             self._listeners.append(callback)
+            if release_callback is not None:
+                if not callable(release_callback):
+                    raise TypeError("release callback must be callable")
+                self._release_listeners.append(release_callback)
+
+    def _revoke_locked(self, reason):
+        if self.fault_reason is None:
+            self.fault_reason = reason
+        self.generation += 1
+        self.owner, self._ticket = MotionOwner.NONE, None
+        self._auth.clear()
+        self._auth_reserved.clear()
+        self._auth_checkers.clear()
+        for rid, row in tuple(self._reservations.items()):
+            if not row[1]:
+                self._reservations.pop(rid, None)
+        self._monitor_contexts.clear()
+        self._status_issued.clear()
+        return tuple(self._listeners)
+
+    @staticmethod
+    def _notify_revocation(callbacks):
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception:
+                pass
 
     def update_evidence(self, name, evidence):
         _text(name, "evidence name")
         if type(evidence) is not TimedEvidence:
             raise TypeError("evidence must be TimedEvidence")
+        callbacks = ()
         with self.sync_lock:
             current_epoch = self._evidence_epochs.get(name)
             previous = self._evidence.get(name)
@@ -306,13 +348,62 @@ class MotionInterlock:
             self._evidence_epochs.setdefault(name, evidence.source_epoch)
             self._evidence[name] = evidence
             self._evidence_revision += 1
+            now = self.clock()
+            active = self._ticket
+            if active is not None:
+                required = (self.COMMON + self.PURPOSE[active.kind] if active.owner is MotionOwner.ARM
+                            else (self.AGV_CONTINUATION_REQUIRED if self._agv_started
+                                  else self.COMMON + self.AGV_REQUIRED))
+                if self._evidence_ok(required, now) is None:
+                    callbacks = self._revoke_locked(f"required evidence lost: {name}")
+        self._notify_revocation(callbacks)
+
+    def update_evidence_batch(self, evidence_by_name):
+        if type(evidence_by_name) is not dict or not evidence_by_name:
+            raise TypeError("evidence batch must be a non-empty dict")
+        for name, evidence in evidence_by_name.items():
+            _text(name, "evidence name")
+            if type(evidence) is not TimedEvidence:
+                raise TypeError("evidence must be TimedEvidence")
+        callbacks = ()
+        with self.sync_lock:
+            for name, evidence in evidence_by_name.items():
+                current_epoch = self._evidence_epochs.get(name)
+                previous = self._evidence.get(name)
+                if current_epoch is not None and evidence.source_epoch != current_epoch:
+                    raise ValueError("evidence epoch change requires explicit registration")
+                if (previous is not None and evidence.source_epoch == previous.source_epoch and
+                        evidence.observed_at < previous.observed_at):
+                    raise ValueError("out-of-order evidence update")
+            for name, evidence in evidence_by_name.items():
+                self._evidence_epochs.setdefault(name, evidence.source_epoch)
+                self._evidence[name] = evidence
+            self._evidence_revision += 1
+            if self._ticket is not None:
+                ticket = self._ticket
+                required = (self.COMMON + self.PURPOSE[ticket.kind] if ticket.owner is MotionOwner.ARM
+                            else (self.AGV_CONTINUATION_REQUIRED if self._agv_started
+                                  else self.COMMON + self.AGV_REQUIRED))
+                if self._evidence_ok(required, self.clock()) is None:
+                    callbacks = self._revoke_locked("required evidence batch invalid")
+        self._notify_revocation(callbacks)
 
     def set_evidence_epoch(self, name, epoch):
         _text(name, "evidence name"); _text(epoch, "source epoch")
+        callbacks = ()
         with self.sync_lock:
             self._evidence_epochs[name] = epoch
             self._evidence.pop(name, None)
             self._evidence_revision += 1
+            # Epoch rotation invalidates any currently held permission that
+            # depended on the previous stream. The next grant must use fresh proof.
+            if self._ticket is not None:
+                ticket = self._ticket
+                required = (self.COMMON + self.PURPOSE[ticket.kind] if ticket.owner is MotionOwner.ARM
+                            else (self.AGV_CONTINUATION_REQUIRED if self._agv_started else self.AGV_REQUIRED))
+                if name in required:
+                    callbacks = self._revoke_locked(f"evidence epoch changed: {name}")
+        self._notify_revocation(callbacks)
 
     def _evidence_ok(self, names, now):
         deadlines = []
@@ -348,9 +439,14 @@ class MotionInterlock:
     def grant_agv(self):
         with self.sync_lock:
             now = self.clock()
-            deadline = self._evidence_ok(self.AGV_REQUIRED, now)
-            epochs = {self._evidence[name].source_epoch for name in self.AGV_REQUIRED if name in self._evidence}
-            if len(epochs) != 1:
+            required = self.COMMON + self.AGV_REQUIRED
+            deadline = self._evidence_ok(required, now)
+            arm_names = tuple(name for name in self.AGV_REQUIRED if name.startswith("arm_"))
+            agv_names = tuple(name for name in self.AGV_REQUIRED if name.startswith("agv_"))
+            arm_epochs = {self._evidence[name].source_epoch for name in arm_names if name in self._evidence}
+            agv_epochs = {self._evidence[name].source_epoch for name in agv_names if name in self._evidence}
+            if (len(arm_epochs) != 1 or len(agv_epochs) != 1 or
+                    (self._session_id is not None and arm_epochs != {self._session_id})):
                 deadline = None
             if self.owner is not MotionOwner.NONE or self.fault_reason is not None or deadline is None or self._unresolved or self._accepted or self._reservations:
                 return None
@@ -359,11 +455,85 @@ class MotionInterlock:
                                   self.issuer_id, uuid4().hex)
             self._ticket, self.owner = ticket, MotionOwner.AGV
             self._ticket_deadline = deadline
+            self._agv_started = False
             return ticket
 
     def validate(self, ticket, operation):
         with self.sync_lock:
             return self._validate_locked(ticket, operation)
+
+    def validate_agv_start(self, ticket):
+        callbacks = ()
+        with self.sync_lock:
+            valid = (ticket == self._ticket and type(ticket) is PermitTicket and
+                     ticket.owner is MotionOwner.AGV and not self._agv_started and
+                     self._validate_agv_locked(ticket, self.COMMON + self.AGV_REQUIRED))
+            if ticket == self._ticket and ticket is not None and not valid:
+                callbacks = self._revoke_locked("AGV start evidence lost or expired")
+        self._notify_revocation(callbacks)
+        return valid
+
+    def validate_agv_continuation(self, ticket):
+        callbacks = ()
+        with self.sync_lock:
+            valid = (ticket == self._ticket and type(ticket) is PermitTicket and
+                     ticket.owner is MotionOwner.AGV and self._agv_started and
+                     self._validate_agv_locked(ticket, self.AGV_CONTINUATION_REQUIRED))
+            if ticket == self._ticket and ticket is not None and not valid:
+                callbacks = self._revoke_locked("AGV continuation evidence lost or expired")
+        self._notify_revocation(callbacks)
+        return valid
+
+    def _validate_agv_locked(self, ticket, required):
+        if (ticket.issuer_id != self.issuer_id or ticket.generation != self.generation or
+                ticket.environment_revision != self.environment_revision or self.fault_reason is not None or
+                self.clock() >= getattr(self, "_ticket_deadline", -math.inf)):
+            return False
+        deadline = self._evidence_ok(required, self.clock())
+        if "arm_standby_confirmed" in required:
+            arm_names = tuple(name for name in required if name.startswith("arm_"))
+            agv_names = tuple(name for name in required if name.startswith("agv_"))
+            arm_epochs = {self._evidence[name].source_epoch for name in arm_names if name in self._evidence}
+            agv_epochs = {self._evidence[name].source_epoch for name in agv_names if name in self._evidence}
+            return deadline is not None and len(arm_epochs) == 1 and len(agv_epochs) == 1
+        epochs = {self._evidence[name].source_epoch for name in required if name.startswith("agv_") and name in self._evidence}
+        return deadline is not None and len(epochs) == 1
+
+    def register_workspace_policy(self, policy):
+        revision = getattr(policy, "revision", None)
+        if type(revision) is not str or revision != self.policy_revision:
+            raise ValueError("workspace policy revision is not current")
+        with self.sync_lock:
+            if self._workspace_policy is not None and self._workspace_policy is not policy:
+                raise ValueError("workspace policy snapshot already registered")
+            self._workspace_policy = policy
+
+    def update_policy_revision(self, revision):
+        _text(revision, "policy_revision")
+        callbacks = ()
+        with self.sync_lock:
+            if revision != self.policy_revision:
+                self.policy_revision = revision
+                self._workspace_policy = None
+                self._pose_latest = None
+                self._auth.clear(); self._auth_reserved.clear(); self._auth_checkers.clear()
+                self._evidence_revision += 1
+                if self._ticket is not None:
+                    callbacks = self._revoke_locked("policy revision changed")
+        self._notify_revocation(callbacks)
+
+    def update_environment_revision(self, revision):
+        _text(revision, "environment_revision")
+        callbacks = ()
+        with self.sync_lock:
+            if revision != self.environment_revision:
+                self.environment_revision = revision
+                self._pose_latest = None
+                self._auth.clear(); self._auth_reserved.clear(); self._auth_checkers.clear()
+                self._evidence_revision += 1
+                if self._ticket is not None:
+                    callbacks = self._revoke_locked("environment revision changed")
+        self._notify_revocation(callbacks)
 
     def _validate_locked(self, ticket, operation):
         if not (type(ticket) is PermitTicket and ticket == self._ticket and
@@ -383,7 +553,9 @@ class MotionInterlock:
                     return False
             if self._evidence_ok(self.COMMON + self.PURPOSE[ticket.kind], self.clock()) is None:
                 return False
-        elif ticket.owner is MotionOwner.AGV and operation in (CommandKind.CONNECT, CommandKind.SETTING):
+        else:
+            # The ARM communication worker is never an AGV transport. AGV
+            # start/continue transitions use the separate methods below.
             return False
         return True
 
@@ -400,6 +572,10 @@ class MotionInterlock:
     def session_id(self):
         with self.sync_lock:
             return self._session_id
+
+    def latest_status_evidence(self):
+        with self.sync_lock:
+            return self._status_latest
 
     def ticket_deadline(self, ticket):
         with self.sync_lock:
@@ -432,6 +608,9 @@ class MotionInterlock:
                 (self._session_id is not None and evidence.session_id != self._session_id) or
                 evidence.observed_at > self.clock() or self.clock() >= evidence.valid_until):
                 return False
+            if (self._unresolved or any(r.operation in (CommandKind.MOVE, CommandKind.SETTING)
+                                        for r in self._accepted.values())):
+                return False
             if self._pose_epoch is not None and evidence.source_epoch != self._pose_epoch:
                 return False
             if evidence.source_sequence <= self._pose_sequence:
@@ -453,6 +632,10 @@ class MotionInterlock:
         if type(start) is not PoseEvidence or type(segment) is not MotionSegment:
             return None
         with self.sync_lock:
+            if checker.policy is not self._workspace_policy or checker.policy.revision != self.policy_revision:
+                return None
+            if self._unresolved or self._accepted:
+                return None
             before = (self._ticket, self.environment_revision, self.policy_revision,
                       self._pose_latest, self._evidence_revision)
             if not self._validate_locked(ticket, CommandKind.MOVE) or self._pose_latest != start:
@@ -464,25 +647,41 @@ class MotionInterlock:
         with self.sync_lock:
             after = (self._ticket, self.environment_revision, self.policy_revision,
                      self._pose_latest, self._evidence_revision)
+            evidence_deadline = self._evidence_ok(self.COMMON + self.PURPOSE[ticket.kind] +
+                (("position_reference", "route_approved") if ticket.kind is OperationKind.INITIALIZE else ()),
+                self.clock())
             deadline = min(_time(valid_until, "valid_until"), start.valid_until,
-                           getattr(self, "_ticket_deadline", -math.inf))
+                           getattr(self, "_ticket_deadline", -math.inf),
+                           evidence_deadline if evidence_deadline is not None else -math.inf)
             if (type(decision) is not PathDecision or decision.status is not PathStatus.ALLOWED or before != after or
                 self.clock() >= deadline or ticket.environment_revision != self.environment_revision):
                 return None
             auth = SegmentAuthorization(uuid4().hex, ticket, self.policy_revision, start, segment, deadline)
             self._auth[auth.authorization_id] = auth
+            self._auth_checkers[auth.authorization_id] = checker
             return auth
 
-    def reserve_command(self, ticket, operation, *, deadline, segment=None, authorization=None, command_token=None):
+    def reserve_command(self, ticket, operation, *, deadline, segment=None, authorization=None,
+                        command_token=None, monitor_context=None):
         if type(operation) is not CommandKind:
             raise TypeError("operation must be CommandKind")
         deadline = _time(deadline, "deadline")
         with self.sync_lock:
             now = self.clock()
-            if not self._validate_locked(ticket, operation) or now >= deadline:
+            if type(ticket) is not PermitTicket or ticket.owner is not MotionOwner.ARM:
+                raise PermissionError("ARM communication accepts ARM tickets only")
+            if not self._validate_locked(ticket, operation):
+                # An obsolete caller must not damage a newer owner's permit.
+                # Loss of proof for the current generation is different: fail
+                # closed and notify the communication boundary immediately.
+                if ticket == self._ticket:
+                    self._notify_revocation(self._revoke_locked("current permit proof invalid at reservation"))
+                raise PermissionError("ticket or required evidence invalid")
+            if now >= deadline:
                 raise PermissionError("ticket or deadline invalid")
             if operation is CommandKind.COMPLETION:
-                if command_token not in self._unresolved:
+                if (type(command_token) is not CommandToken or command_token not in self._unresolved or
+                        self._unresolved[command_token].ticket != ticket):
                     raise RuntimeError("completion token is not unresolved")
             elif operation not in (CommandKind.READ_POSE, CommandKind.READ_STATUS) and (
                 self._unresolved or
@@ -493,54 +692,180 @@ class MotionInterlock:
                 raise RuntimeError("unresolved command exists")
             aid = None
             if operation is CommandKind.MOVE:
-                if ticket.owner is MotionOwner.AGV and authorization is None and segment is None:
-                    pass
-                else:
-                    if type(segment) is not MotionSegment or type(authorization) is not SegmentAuthorization:
-                        raise PermissionError("ARM MOVE requires explicit segment authorization")
-                    auth = self._auth.get(authorization.authorization_id)
-                    if auth != authorization or auth.ticket != ticket or auth.segment != segment or now >= auth.valid_until or auth.authorization_id in self._auth_reserved:
-                        raise PermissionError("segment authorization invalid")
-                    if self._pose_latest != auth.start or auth.policy_revision != self.policy_revision:
-                        raise PermissionError("segment authorization stale")
-                    self._auth_reserved.add(auth.authorization_id)
-                    aid = auth.authorization_id
+                if type(segment) is not MotionSegment or type(authorization) is not SegmentAuthorization:
+                    raise PermissionError("ARM MOVE requires explicit segment authorization")
+                auth = self._auth.get(authorization.authorization_id)
+                if (auth != authorization or auth.ticket != ticket or auth.segment != segment or
+                        now >= auth.valid_until or auth.authorization_id in self._auth_reserved):
+                    raise PermissionError("segment authorization invalid")
+                if self._pose_latest != auth.start or auth.policy_revision != self.policy_revision:
+                    raise PermissionError("segment authorization stale")
+                self._auth_reserved.add(auth.authorization_id)
+                aid = auth.authorization_id
             elif authorization is not None or segment is not None:
                 raise PermissionError("authorization only applies to MOVE")
-            res = Reservation(uuid4().hex, ticket, operation, aid, min(deadline, getattr(self, "_ticket_deadline", deadline)), command_token)
+            if operation is CommandKind.READ_STATUS and monitor_context is not None:
+                if type(monitor_context) is not MonitorContext or not self._monitor_context_current_locked(monitor_context):
+                    raise PermissionError("status read monitor context is stale")
+            elif operation is not CommandKind.READ_STATUS and monitor_context is not None:
+                raise PermissionError("monitor context only applies to status reads")
+            required_deadline = self.required_evidence_deadline(ticket, operation=operation)
+            if required_deadline is None:
+                raise PermissionError("required evidence is unavailable")
+            capped_deadline = min(deadline, self._ticket_deadline, required_deadline,
+                                  authorization.valid_until if authorization is not None else math.inf,
+                                  monitor_context.deadline if monitor_context is not None else math.inf)
+            if now >= capped_deadline:
+                raise PermissionError("required evidence deadline expired")
+            res = Reservation(uuid4().hex, ticket, operation, aid, capped_deadline, command_token,
+                              monitor_context.monitor_id if monitor_context is not None else None)
             self._reservations[res.reservation_id] = [res, False, "reserved"]
             return res
 
+    def _monitor_context_current_locked(self, context):
+        if type(context) is not MonitorContext or self._monitor_contexts.get(context.monitor_id) != context:
+            return False
+        if (self.clock() >= context.deadline or context.generation != self.generation or
+                context.environment_revision != self.environment_revision or
+                context.policy_revision != self.policy_revision or
+                context.session_id != (self._session_id or "none") or
+                context.source_epoch != self._status_epoch or
+                context.evidence_revision != self._evidence_revision or
+                context.adopted_sequence != (None if self._status_adopted < 0 else self._status_adopted)):
+            return False
+        if context.ticket is not None:
+            return context.ticket == self._ticket and self._validate_locked(context.ticket, CommandKind.READ_STATUS)
+        return self.owner is MotionOwner.NONE and self.fault_reason is None
+
     def accept_command(self, reservation):
+        # Check an authorization outside the shared lock, then compare the full
+        # snapshot again at the linearization point.
+        checker = None
+        authorization = None
+        callbacks = ()
         with self.sync_lock:
             row = self._reservations.get(getattr(reservation, "reservation_id", None))
-            if not row or row[0] != reservation or row[1] or self.clock() >= reservation.deadline or not self._validate_locked(reservation.ticket, reservation.operation):
+            if not row or row[0] != reservation or row[1]:
                 return False
-            if reservation.authorization_id:
-                auth = self._auth.get(reservation.authorization_id)
-                if auth is None or self.clock() >= auth.valid_until or auth.ticket != reservation.ticket:
+            if not self._validate_locked(reservation.ticket, reservation.operation):
+                if reservation.ticket == self._ticket:
+                    callbacks = self._revoke_locked("current permit proof invalid at command acceptance")
+                # Notify below, outside the shared critical section.
+                invalid = True
+            else:
+                invalid = False
+            if not invalid and self.clock() >= reservation.deadline:
+                return False
+            if invalid:
+                pass
+            else:
+                context = self._monitor_contexts.get(reservation.monitor_id) if reservation.monitor_id else None
+                if reservation.monitor_id is not None and not self._monitor_context_current_locked(context):
                     return False
-                self._auth_reserved.discard(auth.authorization_id)
-                self._auth.pop(auth.authorization_id, None)
-                for key in tuple(self._auth):
-                    self._auth.pop(key, None)
+                if reservation.authorization_id:
+                    authorization = self._auth.get(reservation.authorization_id)
+                    checker = self._auth_checkers.get(reservation.authorization_id)
+                    if (authorization is None or checker is None or self.clock() >= authorization.valid_until or
+                            authorization.ticket != reservation.ticket or authorization.start != self._pose_latest or
+                            authorization.policy_revision != self.policy_revision):
+                        return False
+                    snapshot = (self._ticket, self.environment_revision, self.policy_revision,
+                                self._pose_latest, self._evidence_revision,
+                                self._evidence_ok(self.COMMON + self.PURPOSE[reservation.ticket.kind] +
+                                    (("position_reference", "route_approved") if reservation.ticket.kind is OperationKind.INITIALIZE else ()),
+                                    self.clock()))
+                else:
+                    snapshot = None
+        if callbacks or invalid:
+            self._notify_revocation(callbacks)
+            return False
+        if authorization is not None:
+            try:
+                decision = checker.check_path(
+                    __import__("arm.models", fromlist=["MotionPath"]).MotionPath((authorization.segment,)),
+                    authorization.start.pose)
+            except Exception:
+                return False
+            if type(decision) is not PathDecision or decision.status is not PathStatus.ALLOWED:
+                return False
+        callbacks = ()
+        with self.sync_lock:
+            row = self._reservations.get(getattr(reservation, "reservation_id", None))
+            if not row or row[0] != reservation or row[1]:
+                return False
+            if not self._validate_locked(reservation.ticket, reservation.operation):
+                if reservation.ticket == self._ticket:
+                    callbacks = self._revoke_locked("current permit proof invalid at command acceptance")
+                invalid = True
+            else:
+                invalid = False
+            if not invalid and self.clock() >= reservation.deadline:
+                return False
+            if invalid:
+                pass
+            else:
+                if reservation.monitor_id is not None:
+                    if not self._monitor_context_current_locked(context):
+                        return False
+                if authorization is not None:
+                    current = (self._ticket, self.environment_revision, self.policy_revision,
+                               self._pose_latest, self._evidence_revision,
+                               self._evidence_ok(self.COMMON + self.PURPOSE[reservation.ticket.kind] +
+                                   (("position_reference", "route_approved") if reservation.ticket.kind is OperationKind.INITIALIZE else ()),
+                                   self.clock()))
+                    current_auth = self._auth.get(authorization.authorization_id)
+                    if (current != snapshot or current_auth != authorization or
+                            self.clock() >= authorization.valid_until or current[-1] is None or
+                            reservation.deadline > authorization.valid_until or
+                            reservation.deadline > current[-1]):
+                        return False
+                    self._auth_reserved.discard(authorization.authorization_id)
+                    self._auth.pop(authorization.authorization_id, None)
+                    self._auth_checkers.pop(authorization.authorization_id, None)
+                    self._auth.clear(); self._auth_checkers.clear(); self._auth_reserved.clear()
+                    # A pre-move observation can never authorize a later segment.
+                    self._pose_latest = None
+                    self._evidence_revision += 1
+                row[1] = True
                 row[2] = "accepted"
-            row[1] = True
-            self._accepted[reservation.reservation_id] = reservation
-            return True
+                self._accepted[reservation.reservation_id] = reservation
+                return True
+        self._notify_revocation(callbacks)
+        return False
 
     def finish_command(self, reservation, *, resolution, token=None):
         if resolution not in ("NO_EFFECT", "RESOLVED", "UNRESOLVED"):
             raise ValueError("invalid resolution")
         with self.sync_lock:
-            self._reservations.pop(reservation.reservation_id, None)
-            self._accepted.pop(reservation.reservation_id, None)
+            row = self._reservations.get(getattr(reservation, "reservation_id", None))
+            if (type(reservation) is not Reservation or row is None or row[0] != reservation or
+                    not row[1] or self._accepted.get(reservation.reservation_id) != reservation):
+                raise RuntimeError("only the matching accepted reservation may finish")
             if resolution == "UNRESOLVED":
                 if type(token) is not CommandToken:
                     raise TypeError("unresolved command requires CommandToken")
+                if reservation.operation not in (CommandKind.MOVE, CommandKind.SETTING):
+                    raise ValueError("only MOVE or SETTING can create unresolved work")
+                if token in self._unresolved:
+                    raise RuntimeError("command token already unresolved")
+                if self._session_id is not None and token.session_id != self._session_id:
+                    raise ValueError("unresolved token belongs to another session")
                 self._unresolved[token] = reservation
-            elif resolution == "RESOLVED" and token is not None:
-                self._unresolved.pop(token, None)
+            elif resolution == "RESOLVED":
+                if reservation.operation is CommandKind.COMPLETION:
+                    if token != reservation.command_token:
+                        raise ValueError("RESOLVED requires the matching completion reservation")
+                    prior = self._unresolved.get(token)
+                    if prior is None or prior.ticket != reservation.ticket:
+                        raise RuntimeError("unresolved command record is missing")
+                    self._unresolved.pop(token)
+                elif token is not None:
+                    raise ValueError("non-command resolution cannot name a token")
+            elif reservation.operation is CommandKind.COMPLETION:
+                if token != reservation.command_token:
+                    raise ValueError("completion result token mismatch")
+            self._reservations.pop(reservation.reservation_id)
+            self._accepted.pop(reservation.reservation_id)
 
     def cancel_reservation(self, reservation):
         with self.sync_lock:
@@ -554,21 +879,43 @@ class MotionInterlock:
             return True
 
     def release(self, ticket):
+        callbacks = ()
+        cancelled = ()
         with self.sync_lock:
-            if ticket != self._ticket or self.fault_reason is not None or self._accepted or self._unresolved:
+            if (ticket != self._ticket or self.fault_reason is not None or self._accepted or
+                    self._unresolved or ticket is None):
                 return False
-            if self._communication is not None and getattr(self._communication, "worker_busy", False):
+            required = self.ARM_END_REQUIRED if ticket.owner is MotionOwner.ARM else self.AGV_END_REQUIRED
+            end_deadline = self._evidence_ok(required, self.clock())
+            if end_deadline is None:
                 return False
-            for reservation in tuple(self._reservations.values()):
-                self._reservations.pop(reservation[0].reservation_id, None)
-                if reservation[0].authorization_id:
-                    self._auth.pop(reservation[0].authorization_id, None)
+            arm_epochs = {self._evidence[name].source_epoch for name in required
+                          if name.startswith("arm_") and name in self._evidence}
+            if ticket.owner is MotionOwner.ARM:
+                if len(arm_epochs) != 1 or (self._session_id is not None and arm_epochs != {self._session_id}):
+                    return False
+            else:
+                agv_epochs = {self._evidence[name].source_epoch for name in required
+                              if name.startswith("agv_") and name in self._evidence}
+                if (len(arm_epochs) != 1 or len(agv_epochs) != 1 or
+                        (self._session_id is not None and arm_epochs != {self._session_id})):
+                    return False
+            cancelled = tuple(row[0].reservation_id for row in self._reservations.values() if not row[1])
+            for rid in cancelled:
+                self._reservations.pop(rid, None)
             self._auth.clear(); self._auth_reserved.clear()
+            self._auth_checkers.clear()
             self.owner, self._ticket = MotionOwner.NONE, None
             self.generation += 1
             self._monitor_contexts.clear()
             self._status_issued.clear()
-            return True
+            callbacks = tuple(self._release_listeners)
+        for callback in callbacks:
+            try:
+                callback(cancelled)
+            except Exception:
+                pass
+        return True
 
     def revoke(self, reason):
         _text(reason, "reason")
@@ -591,25 +938,92 @@ class MotionInterlock:
             except Exception:
                 pass
 
-    def start_agv_motion(self, ticket):
-        """Atomically invalidate ARM environmental proofs and rotate the AGV continuation ticket."""
+    def reserve_agv_start(self, ticket, *, deadline, command_token):
+        deadline = _time(deadline, "deadline")
+        if type(command_token) is not CommandToken:
+            raise TypeError("AGV start requires a command token")
         with self.sync_lock:
-            if not self._validate_locked(ticket, CommandKind.MOVE) or ticket.owner is not MotionOwner.AGV:
+            if not self.validate_agv_start(ticket) or self.clock() >= deadline or self._accepted or self._unresolved:
                 return None
-            if not any(row[0].ticket == ticket and row[0].operation is CommandKind.MOVE and row[1]
-                       for row in self._reservations.values()):
+            proof_deadline = self._evidence_ok(self.COMMON + self.AGV_REQUIRED, self.clock())
+            if proof_deadline is None:
                 return None
-            self.environment_revision = f"{self.environment_revision}:{self.generation + 1}"
+            reservation = Reservation(uuid4().hex, ticket, CommandKind.MOVE, None,
+                                      min(deadline, proof_deadline, self._ticket_deadline), command_token)
+            self._reservations[reservation.reservation_id] = [reservation, False, "reserved"]
+            return reservation
+
+    def accept_agv_start(self, reservation):
+        with self.sync_lock:
+            row = self._reservations.get(getattr(reservation, "reservation_id", None))
+            if (row is None or row[0] != reservation or row[1] or
+                    self.clock() >= reservation.deadline or not self.validate_agv_start(reservation.ticket)):
+                return False
+            row[1], row[2] = True, "accepted"
+            self._accepted[reservation.reservation_id] = reservation
+            return True
+
+    def start_agv_motion(self, ticket, reservation, command_token, *, continuation_evidence):
+        if type(command_token) is not CommandToken:
+            raise TypeError("AGV start requires a command token")
+        if type(continuation_evidence) is not dict:
+            raise TypeError("continuation evidence must be an explicit mapping")
+        with self.sync_lock:
+            row = self._reservations.get(getattr(reservation, "reservation_id", None))
+            if (ticket != self._ticket or reservation.ticket != ticket or row is None or row[0] != reservation or
+                    not row[1] or self._accepted.get(reservation.reservation_id) != reservation or
+                    reservation.command_token != command_token or not self.validate_agv_start(ticket)):
+                return None
+            old_deadline = self._ticket_deadline
+            new_environment = f"{self.environment_revision}:{self.generation + 1}"
+            if set(continuation_evidence) != set(self.AGV_CONTINUATION_REQUIRED):
+                return None
+            agv_epochs = set()
+            deadlines = []
+            now = self.clock()
+            for name, evidence in continuation_evidence.items():
+                if (type(evidence) is not TimedEvidence or evidence.value is not True or
+                        evidence.environment_revision != new_environment or
+                        not evidence.observed_at <= now < evidence.valid_until):
+                    return None
+                if name.startswith("agv_"):
+                    agv_epochs.add(evidence.source_epoch)
+                elif (name in self._evidence_epochs and
+                      self._evidence_epochs[name] != evidence.source_epoch):
+                    return None
+                deadlines.append(evidence.valid_until)
+            if len(agv_epochs) != 1:
+                return None
+            self.environment_revision = new_environment
             self.generation += 1
-            self._evidence.pop("flower_fresh", None)
-            self._evidence.pop("agv_stopped", None)
-            self._evidence.pop("agv_ready", None)
+            for name in tuple(self._evidence):
+                if name.startswith("arm_") or name in ("flower_fresh", "agv_stopped", "agv_standby_confirmed"):
+                    self._evidence.pop(name, None)
             self._evidence_revision += 1
-            self._auth.clear(); self._auth_reserved.clear()
+            self._evidence.update(continuation_evidence)
+            self._auth.clear(); self._auth_reserved.clear(); self._auth_checkers.clear()
             continued = PermitTicket(MotionOwner.AGV, self.generation, None,
                                      self.environment_revision, self.issuer_id, uuid4().hex)
             self._ticket = continued
+            self._ticket_deadline = min(old_deadline, reservation.deadline, *deadlines)
+            self._agv_started = True
+            self._accepted.pop(reservation.reservation_id, None)
+            self._reservations.pop(reservation.reservation_id, None)
+            self._unresolved[command_token] = reservation
             return continued
+
+    def finish_agv_motion(self, continuation_ticket, command_token):
+        with self.sync_lock:
+            reservation = self._unresolved.get(command_token)
+            if (type(command_token) is not CommandToken or reservation is None or
+                    continuation_ticket != self._ticket or continuation_ticket.owner is not MotionOwner.AGV or
+                    not self.validate_agv_continuation(continuation_ticket)):
+                return False
+            if self._evidence_ok(self.AGV_END_REQUIRED, self.clock()) is None:
+                return False
+            self._unresolved.pop(command_token)
+            self._agv_started = False
+            return True
 
     def report_agv_fault(self, reason):
         self.revoke(reason)
@@ -618,10 +1032,17 @@ class MotionInterlock:
         if type(confirmed) is not bool or type(lower_layer_clear) is not bool:
             raise TypeError("stop resolution flags must be bool")
         with self.sync_lock:
-            if confirmed and lower_layer_clear:
+            comm = self._communication
+            actual_clear = (comm is None or (not getattr(comm, "worker_busy", False) and
+                            not getattr(comm, "quarantined", True) and
+                            getattr(comm, "active_command", None) is None))
+            if confirmed and lower_layer_clear and actual_clear:
+                for reservation_id in tuple(self._accepted):
+                    self._reservations.pop(reservation_id, None)
                 self._unresolved.clear()
                 self._accepted.clear()
-            return not self._unresolved and not self._accepted
+                return True
+            return False
 
     def bind_session(self, session_id):
         _text(session_id, "session_id")
@@ -630,15 +1051,47 @@ class MotionInterlock:
             self._pose_epoch = None
             self._pose_sequence = -1
             self._pose_evidence_ids.clear()
+            self._pose_latest = None
+            self._auth.clear(); self._auth_reserved.clear(); self._auth_checkers.clear()
             self._status_epoch = uuid4().hex
             self._status_sequence = -1
             self._status_adopted = -1
+            self._status_latest = None
             self._status_issued.clear()
+            self._monitor_contexts.clear()
+            self._evidence_revision += 1
+
+    def unbind_session(self, session_id):
+        callbacks = ()
+        with self.sync_lock:
+            if session_id != self._session_id:
+                return False
+            self._session_id = None
+            self._pose_latest = None
+            self._pose_epoch = None
+            self._pose_sequence = -1
+            self._pose_evidence_ids.clear()
+            self._status_epoch = uuid4().hex
+            self._status_sequence = -1
+            self._status_adopted = -1
+            self._status_latest = None
+            self._status_issued.clear()
+            self._monitor_contexts.clear()
+            self._evidence_revision += 1
+            if self._ticket is not None and self._ticket.owner is MotionOwner.ARM:
+                callbacks = self._revoke_locked("communication session disconnected")
+        self._notify_revocation(callbacks)
+        return True
 
     def begin_monitor(self, *, deadline):
         deadline = _time(deadline, "deadline")
         with self.sync_lock:
             arm_monitor = self.owner is MotionOwner.ARM
+            if arm_monitor:
+                proof_deadline = self.required_evidence_deadline(self._ticket, operation=CommandKind.READ_STATUS)
+                deadline = min(deadline, self._ticket_deadline, proof_deadline or -math.inf)
+            if deadline <= self.clock():
+                raise PermissionError("monitor has no valid evidence deadline")
             ctx = MonitorContext(uuid4().hex, self.generation, self.environment_revision,
                                  self.policy_revision, (self._session_id or "none") if arm_monitor else "none",
                                  self._status_epoch, self.clock(), deadline, self._evidence_revision,
@@ -652,9 +1105,14 @@ class MotionInterlock:
             return None
         return self._issue_status_evidence(context, reservation_id, status, observed_at)
 
-    def _issue_status_evidence(self, context, reservation_id, status, observed_at):
+    def _issue_status_evidence(self, context, reservation, status, observed_at):
         with self.sync_lock:
-            if self._monitor_contexts.get(context.monitor_id) != context or self.clock() >= context.deadline:
+            if (type(reservation) is not Reservation or
+                    self._accepted.get(reservation.reservation_id) != reservation or
+                    reservation.operation is not CommandKind.READ_STATUS or
+                    reservation.monitor_id != getattr(context, "monitor_id", None)):
+                return None
+            if not self._monitor_context_current_locked(context):
                 return None
             if context.source_epoch != self._status_epoch:
                 return None
@@ -664,13 +1122,15 @@ class MotionInterlock:
             if observed_at < context.started_at or observed_at > self.clock():
                 return None
             self._status_sequence += 1
-            required = self.COMMON + (self.PURPOSE[context.ticket.kind] if context.ticket is not None and context.ticket.owner is MotionOwner.ARM else ())
+            required = (self.COMMON + self.PURPOSE[context.ticket.kind]
+                        if context.ticket is not None and context.ticket.owner is MotionOwner.ARM else ())
             evidence_deadline = self._evidence_ok(required, self.clock())
             if context.ticket is not None and evidence_deadline is None:
                 return None
             valid_until = min(observed_at + self.status_ttl, context.deadline,
+                              reservation.deadline,
                               getattr(self, "_ticket_deadline", context.deadline), evidence_deadline or context.deadline)
-            evidence = StatusEvidence(uuid4().hex, context.monitor_id, reservation_id,
+            evidence = StatusEvidence(uuid4().hex, context.monitor_id, reservation.reservation_id,
                 context.ticket, status, context.session_id, observed_at, valid_until,
                 self._status_epoch, self._status_sequence, self.environment_revision, self.policy_revision)
             self._status_issued[evidence.evidence_id] = evidence
@@ -686,7 +1146,7 @@ class MotionInterlock:
     def accept_status_evidence(self, context, evidence):
         with self.sync_lock:
             now = self.clock()
-            if type(evidence) is not StatusEvidence or self._monitor_contexts.get(context.monitor_id) != context:
+            if type(evidence) is not StatusEvidence or not self._monitor_context_current_locked(context):
                 return False
             issued = self._status_issued.get(evidence.evidence_id)
             if issued != evidence or evidence.monitor_id != context.monitor_id or evidence.ticket != context.ticket:
@@ -708,6 +1168,7 @@ class MotionInterlock:
                 self._status_issued.pop(evidence.evidence_id, None)
                 return False
             self._status_adopted = evidence.source_sequence
+            self._status_latest = evidence
             self._evidence_revision += 1
             self._monitor_contexts.pop(context.monitor_id, None)
             self._status_issued.pop(evidence.evidence_id, None)

@@ -1,5 +1,6 @@
 ﻿import unittest
 from threading import Event, Thread
+from time import monotonic
 
 from arm.arm_communication import ArmCommunication, Deadlines
 from arm.communication_backend import MockPermit, CommunicationError
@@ -12,7 +13,7 @@ from system.motion_interlock import MotionInterlock, OperationKind, TimedEvidenc
 
 
 def setup(kind=OperationKind.INITIALIZE, connect=True, fault=False):
-    clock=ManualClock(1.0); interlock=MotionInterlock(clock=clock)
+    clock=ManualClock(1.0); interlock=MotionInterlock(clock=clock,status_ttl=3)
     for name in interlock.COMMON+interlock.PURPOSE[OperationKind.INITIALIZE]:
         interlock.update_evidence(name,TimedEvidence(True,0,100,"virtual-0","test"))
     ticket=interlock.grant_arm(OperationKind.INITIALIZE)
@@ -21,6 +22,7 @@ def setup(kind=OperationKind.INITIALIZE, connect=True, fault=False):
         deadlines=Deadlines(0.5,5,0.5),pose_matches=lambda a,b:a==b,status_ttl=3)
     if connect:
         if com.connect(ticket=ticket) is not True: raise AssertionError(com.last_error())
+        publish_arm_end(interlock, clock)
         if kind is not OperationKind.INITIALIZE:
             if not interlock.release(ticket): raise AssertionError("could not release initialization permit")
             for name in interlock.PURPOSE[kind]:
@@ -28,6 +30,7 @@ def setup(kind=OperationKind.INITIALIZE, connect=True, fault=False):
             ticket=interlock.grant_arm(kind)
         backend.fault=fault
     elif kind is not OperationKind.INITIALIZE:
+        publish_arm_end(interlock, clock)
         interlock.release(ticket)
         for name in interlock.PURPOSE[kind]:
             interlock.update_evidence(name,TimedEvidence(True,0,100,"virtual-0","test"))
@@ -36,10 +39,19 @@ def setup(kind=OperationKind.INITIALIZE, connect=True, fault=False):
     return clock,interlock,ticket,backend,com,safety
 
 
+def publish_arm_end(interlock, clock):
+    session=interlock.session_id() or "arm-session"
+    for name in interlock.ARM_END_REQUIRED:
+        interlock.set_evidence_epoch(name,session)
+    interlock.update_evidence_batch({name:TimedEvidence(True,clock(),100,interlock.environment_revision,session)
+                                     for name in interlock.ARM_END_REQUIRED})
+
+
 def publish_agv_ready(interlock):
     for name in interlock.AGV_REQUIRED:
-        interlock.set_evidence_epoch(name,"agv-session")
-        interlock.update_evidence(name,TimedEvidence(True,0,20,interlock.environment_revision,"agv-session"))
+        epoch=interlock.session_id() if name.startswith("arm_") else "agv-session"
+        interlock.set_evidence_epoch(name,epoch)
+        interlock.update_evidence(name,TimedEvidence(True,0,20,interlock.environment_revision,epoch))
 
 
 class SafetyManagerTests(unittest.TestCase):
@@ -69,6 +81,7 @@ class SafetyManagerTests(unittest.TestCase):
 
     def test_SM_03_valid_arm_ticket_and_evidence_is_observable_true(self):
         clock,i,t,b,self.com,s=setup()
+        self.assertTrue(s.monitor())
         self.assertTrue(s.motion_allowed())
 
     def test_SM_04_unpermitted_and_revoked_are_false(self):
@@ -113,9 +126,10 @@ class SafetyManagerTests(unittest.TestCase):
         self.assertIsInstance(outcome,StopOutcome)
 
     def test_SM_12_send_success_without_confirmation_is_not_success(self):
-        clock,i,t,b,self.com,s=setup(connect=False); b.independently_stopped=False
+        clock,i,t,b,self.com,s=setup(connect=True); b.independently_stopped=False
         outcome=s.request_stop("stop")
         self.assertNotEqual(outcome.confirmation,StopConfirmation.CONFIRMED)
+        self.assertEqual(len([entry for entry in b.log if entry[0]=="stop"]),1)
         self.assertIsNotNone(i.fault_reason)
 
     def test_SM_13_confirmed_stop_retains_fault_latch(self):
@@ -125,9 +139,10 @@ class SafetyManagerTests(unittest.TestCase):
         self.assertFalse(s.motion_allowed()); self.assertIsNone(i.grant_arm(OperationKind.INITIALIZE))
 
     def test_SM_14_stop_exception_and_invalid_result_fail_closed(self):
-        clock,i,t,b,self.com,s=setup(connect=False); b.script("stop",RuntimeError("stop error"))
+        clock,i,t,b,self.com,s=setup(connect=True); b.script("stop",RuntimeError("stop error"))
         out=s.request_stop("stop")
         self.assertEqual(out.confirmation,StopConfirmation.UNKNOWN); self.assertTrue(out.reason)
+        self.assertEqual(len([entry for entry in b.log if entry[0]=="stop"]),1)
 
     def test_SM_15_duplicate_stop_shares_single_result_and_first_reason(self):
         clock,i,t,b,self.com,s=setup(connect=True)
@@ -169,8 +184,42 @@ class SafetyManagerTests(unittest.TestCase):
             return Observation(session,clock(),DeviceStatus(True,None,DeviceMotion.STOPPED,False))
         b.script("observe",delayed)
         a=Thread(target=lambda:vals.append(s.monitor())); c=Thread(target=lambda:vals.append(s.monitor()))
-        a.start(); self.assertTrue(entered.wait(.2)); c.start(); release.set(); a.join(1); c.join(1)
+        a.start(); self.assertTrue(entered.wait(.2)); c.start()
+        with s._cv:
+            self.assertTrue(s._cv.wait_for(lambda: s._monitor_state is not None and
+                                           s._monitor_state["waiters"] == 1, timeout=.5))
+        release.set(); a.join(1); c.join(1)
         self.assertFalse(a.is_alive() or c.is_alive()); self.assertEqual(vals,[True,True]); self.assertEqual(len([x for x in b.log if x[0]=="observe"]),1)
+
+    def test_R05_06_monitor_waiter_uses_real_deadline_when_injected_clock_stalls(self):
+        clock,i,t,b,self.com,s=setup(); s.policy=SafetyPolicy(.12)
+        entered=Event(); release=Event(); results=[]
+        def blocked(session,deadline):
+            entered.set()
+            if not release.wait(.8): raise TimeoutError("test backend release bound")
+            from arm.communication_backend import Observation
+            return Observation(session,clock(),DeviceStatus(True,b.pose,DeviceMotion.STOPPED,False))
+        b.script("observe",blocked)
+        first=Thread(target=lambda:results.append(s.monitor()))
+        second=Thread(target=lambda:results.append(s.monitor()))
+        first.start(); self.assertTrue(entered.wait(.3)); second.start()
+        with s._cv:
+            self.assertTrue(s._cv.wait_for(lambda:s._monitor_state is not None and
+                                           s._monitor_state["waiters"]==1,timeout=.3))
+        started=monotonic()
+        second.join(.4)
+        elapsed=monotonic()-started
+        try:
+            self.assertFalse(second.is_alive(),"waiter exceeded real-time bound with a stalled injected clock")
+            self.assertLess(elapsed,.4)
+            self.assertFalse(results[-1])
+        finally:
+            release.set()
+            first.join(1)
+            second.join(1)
+        self.assertFalse(first.is_alive() or second.is_alive())
+        self.assertEqual(clock(),1.0)
+        self.assertIsNotNone(i.fault_reason)
 
     def test_SM_19_stop_prevents_recovery_and_new_grant(self):
         clock,i,t,b,self.com,s=setup(connect=False); s.request_stop("human review required")
@@ -183,13 +232,13 @@ class SafetyManagerTests(unittest.TestCase):
 
     def test_SM_21_context_rejects_generation_environment_policy_and_session_change(self):
         clock,i,t,b,self.com,s=setup(); ctx=i.begin_monitor(deadline=5)
-        i.environment_revision="changed"; ev=i._issue_status_evidence(ctx,"r",DeviceStatus(True,None,DeviceMotion.STOPPED,False),clock())
-        self.assertIsNone(ev)
+        i.update_environment_revision("changed")
+        with self.assertRaises(CommunicationError): self.com.read_status_evidence(ticket=t,context=ctx)
 
     def test_SM_22_context_rejects_epoch_sequence_and_evidence_revision_races(self):
         clock,i,t,b,self.com,s=setup(); ctx=i.begin_monitor(deadline=5)
-        i._status_epoch="rotated"; evidence=i._issue_status_evidence(ctx,"r",DeviceStatus(True,None,DeviceMotion.STOPPED,False),clock())
-        self.assertIsNone(evidence)
+        i.bind_session("rotated-session")
+        with self.assertRaises(CommunicationError): self.com.read_status_evidence(ticket=t,context=ctx)
 
     def test_SM_23_old_monitor_after_owner_release_does_not_revoke_new_owner(self):
         clock,i,t,b,com,s=setup(); self.com=com
@@ -208,19 +257,19 @@ class SafetyManagerTests(unittest.TestCase):
 
     def test_SM_26_status_evidence_preserves_observation_and_adopts_once(self):
         clock,i,t,b,self.com,s=setup(); ctx=i.begin_monitor(deadline=5)
-        ev=i._issue_status_evidence(ctx,"reservation",DeviceStatus(True,None,DeviceMotion.STOPPED,False),clock())
+        ev=self.com.read_status_evidence(ticket=t,context=ctx)
         self.assertEqual(ev.observed_at,clock()); before=i.snapshot().evidence_revision
         self.assertTrue(i.accept_status_evidence(ctx,ev)); self.assertEqual(i.snapshot().evidence_revision,before+1)
 
     def test_SM_27_unissued_other_monitor_and_reused_status_evidence_rejected(self):
         clock,i,t,b,self.com,s=setup(); c1=i.begin_monitor(deadline=5); c2=i.begin_monitor(deadline=5)
-        ev=i._issue_status_evidence(c1,"r",DeviceStatus(True,None,DeviceMotion.STOPPED,False),clock())
+        ev=self.com.read_status_evidence(ticket=t,context=c1)
         self.assertFalse(i.accept_status_evidence(c2,ev)); self.assertTrue(i.accept_status_evidence(c1,ev))
         self.assertFalse(i.accept_status_evidence(c1,ev))
 
     def test_SM_28_old_future_expired_or_stale_status_is_rejected(self):
         clock,i,t,b,self.com,s=setup(); ctx=i.begin_monitor(deadline=5)
-        ev=i._issue_status_evidence(ctx,"r",DeviceStatus(True,None,DeviceMotion.STOPPED,False),clock())
+        ev=self.com.read_status_evidence(ticket=t,context=ctx)
         clock.advance(3); self.assertFalse(i.accept_status_evidence(ctx,ev))
 
     def test_SM_29_status_evidence_failure_raises_not_fallback_status(self):
@@ -229,15 +278,15 @@ class SafetyManagerTests(unittest.TestCase):
 
     def test_SM_30_sequence_and_epoch_rules_reject_old_sample(self):
         clock,i,t,b,self.com,s=setup(); c1=i.begin_monitor(deadline=5)
-        ev=i._issue_status_evidence(c1,"r",DeviceStatus(True,None,DeviceMotion.STOPPED,False),clock())
+        ev=self.com.read_status_evidence(ticket=t,context=c1)
         self.assertTrue(i.accept_status_evidence(c1,ev))
-        c2=i.begin_monitor(deadline=5); ev2=i._issue_status_evidence(c2,"r",DeviceStatus(True,None,DeviceMotion.STOPPED,False),clock())
+        c2=i.begin_monitor(deadline=5); ev2=self.com.read_status_evidence(ticket=t,context=c2)
         self.assertGreater(ev2.source_sequence,ev.source_sequence); self.assertTrue(i.accept_status_evidence(c2,ev2))
         self.assertFalse(i.accept_status_evidence(c1,ev))
 
     def test_SM_31_expired_context_cannot_issue_or_accept_late_evidence(self):
         clock,i,t,b,self.com,s=setup(); ctx=i.begin_monitor(deadline=2); clock.advance(2)
-        self.assertIsNone(i._issue_status_evidence(ctx,"late",DeviceStatus(True,None,DeviceMotion.STOPPED,False),clock()))
+        with self.assertRaises(CommunicationError): self.com.read_status_evidence(ticket=t,context=ctx)
         self.assertFalse(i.accept_status_evidence(ctx,None))
 
     def test_T05_integrated_move_binds_explicit_ticket_authorization_and_completion(self):

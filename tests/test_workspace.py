@@ -146,33 +146,36 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_WS_26_authorization_requires_allowed_decision(self):
         from system.motion_interlock import MotionInterlock, OperationKind, PoseEvidence, TimedEvidence
-        clock=lambda: 1.0
-        i=MotionInterlock(clock=clock)
+        from arm.workspace import SegmentAuthorizationIssuer
+        policy=make_policy((AABB(Vector3(.5,-1,-1),Vector3(.75,1,1)),))
+        i=MotionInterlock(clock=lambda:1.0,policy_revision=policy.revision)
         for n in i.COMMON+i.PURPOSE[OperationKind.STANDBY]: i.update_evidence(n,TimedEvidence(True,0,10,"virtual-0","e"))
-        t=i.grant_arm(OperationKind.STANDBY); p=PoseEvidence("p",Pose(0,0,0,0),"s",0,5,"virtual-0","e",0); i._pose_latest=p
-        class Deny:
-            def check_path(self,*_): return PathDecision(PathStatus.UNSAFE,"blocked")
-        self.assertIsNone(i._issue_segment_authorization(t,p,seg(1),Deny(),valid_until=4))
+        t=i.grant_arm(OperationKind.STANDBY); p=PoseEvidence("p",Pose(0,0,0,0),"s",0,5,"virtual-0","e",0); i._register_pose_evidence(p)
+        issuer=SegmentAuthorizationIssuer(i,WorkspaceChecker(policy))
+        self.assertIsNone(issuer.issue(t,p,seg(1),valid_until=4))
 
     def test_WS_27_authorization_rechecks_pose_policy_and_ticket(self):
         from system.motion_interlock import MotionInterlock, OperationKind, PoseEvidence, TimedEvidence
-        now=[1.0]; i=MotionInterlock(clock=lambda:now[0])
+        from arm.workspace import SegmentAuthorizationIssuer
+        policy=make_policy(); now=[1.0]; i=MotionInterlock(clock=lambda:now[0],policy_revision=policy.revision)
         for n in i.COMMON+i.PURPOSE[OperationKind.STANDBY]: i.update_evidence(n,TimedEvidence(True,0,10,"virtual-0","e"))
-        t=i.grant_arm(OperationKind.STANDBY); p=PoseEvidence("p",Pose(0,0,0,0),"s",0,5,"virtual-0","e",0); i._pose_latest=p
-        class Mutate:
-            def check_path(self,*_):
-                i._evidence_revision += 1
+        t=i.grant_arm(OperationKind.STANDBY); p=PoseEvidence("p",Pose(0,0,0,0),"s",0,5,"virtual-0","e",0); i._register_pose_evidence(p)
+        class MutatingEvaluator:
+            def evaluate(self,*_):
+                i.update_policy_revision("changed-during-evaluation")
                 return PathDecision(PathStatus.ALLOWED)
-        self.assertIsNone(i._issue_segment_authorization(t,p,seg(1),Mutate(),valid_until=4))
+        checker=WorkspaceChecker(policy,MutatingEvaluator())
+        issuer=SegmentAuthorizationIssuer(i,checker)
+        self.assertIsNone(issuer.issue(t,p,seg(1),valid_until=4))
 
     def test_WS_28_authorization_deadline_boundary(self):
         from system.motion_interlock import MotionInterlock, OperationKind, PoseEvidence, TimedEvidence
-        now=[1.0]; i=MotionInterlock(clock=lambda:now[0])
+        from arm.workspace import SegmentAuthorizationIssuer
+        policy=make_policy(); now=[1.0]; i=MotionInterlock(clock=lambda:now[0],policy_revision=policy.revision)
         for n in i.COMMON+i.PURPOSE[OperationKind.STANDBY]: i.update_evidence(n,TimedEvidence(True,0,10,"virtual-0","e"))
-        t=i.grant_arm(OperationKind.STANDBY); p=PoseEvidence("p",Pose(0,0,0,0),"s",0,5,"virtual-0","e",0); i._pose_latest=p
-        class Allow:
-            def check_path(self,*_): return PathDecision(PathStatus.ALLOWED)
-        self.assertIsNone(i._issue_segment_authorization(t,p,seg(1),Allow(),valid_until=1))
+        t=i.grant_arm(OperationKind.STANDBY); p=PoseEvidence("p",Pose(0,0,0,0),"s",0,5,"virtual-0","e",0); i._register_pose_evidence(p)
+        issuer=SegmentAuthorizationIssuer(i,WorkspaceChecker(policy))
+        self.assertIsNone(issuer.issue(t,p,seg(1),valid_until=1))
 
 
 if __name__ == "__main__": unittest.main()

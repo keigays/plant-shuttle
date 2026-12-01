@@ -98,24 +98,42 @@ class MockLinearEvaluator:
     """Analytic XYZ segment against clearance-inflated closed AABBs."""
     @staticmethod
     def intersects(start: Pose, end: Pose, box: AABB, clearance: float) -> bool:
-        lows = (box.minimum.x-clearance, box.minimum.y-clearance, box.minimum.z-clearance)
-        highs = (box.maximum.x+clearance, box.maximum.y+clearance, box.maximum.z+clearance)
+        lows = tuple(a - clearance for a in (box.minimum.x, box.minimum.y, box.minimum.z))
+        highs = tuple(a + clearance for a in (box.maximum.x, box.maximum.y, box.maximum.z))
         p0, p1 = (start.x, start.y, start.z), (end.x, end.y, end.z)
-        t0, t1 = 0.0, 1.0
-        for a, b, lo, hi in zip(p0, p1, lows, highs):
-            d = b-a
-            if not all(math.isfinite(v) for v in (a, b, d, lo, hi)):
-                raise ArithmeticError("non-finite segment calculation")
+        deltas = tuple(b - a for a, b in zip(p0, p1))
+        if not all(math.isfinite(v) for v in (*lows, *highs, *p0, *p1, *deltas)):
+            raise ArithmeticError("non-finite segment input")
+        slabs = []
+        for a, d, lo, hi in zip(p0, deltas, lows, highs):
             if d == 0:
                 if a < lo or a > hi:
-                    return False
+                    slabs.append(None)
+                else:
+                    slabs.append((0.0, 1.0))
                 continue
             enter, leave = (lo-a)/d, (hi-a)/d
+            if not math.isfinite(enter) or not math.isfinite(leave):
+                raise ArithmeticError("non-finite slab quotient")
             if enter > leave:
                 enter, leave = leave, enter
+            # Widen rounded intersections conservatively: uncertainty may reject a
+            # path, but must never turn it into a proven clear path.
+            enter = math.nextafter(enter, -math.inf)
+            leave = math.nextafter(leave, math.inf)
+            if not math.isfinite(enter) or not math.isfinite(leave):
+                raise ArithmeticError("uncertain slab boundary")
+            slabs.append((enter, leave))
+        t0, t1 = 0.0, 1.0
+        for slab in slabs:
+            if slab is None:
+                return False
+            enter, leave = slab
             t0, t1 = max(t0, enter), min(t1, leave)
             if t0 > t1:
                 return False
+        if not math.isfinite(t0) or not math.isfinite(t1):
+            raise ArithmeticError("non-finite intersection interval")
         return t1 >= 0 and t0 <= 1
 
     def evaluate(self, start, segment, policy):
@@ -179,6 +197,7 @@ class SegmentAuthorizationIssuer:
         from system.motion_interlock import MotionInterlock
         if type(interlock) is not MotionInterlock or type(checker) is not WorkspaceChecker:
             raise TypeError("interlock and WorkspaceChecker required")
+        interlock.register_workspace_policy(checker.policy)
         self._interlock, self._checker = interlock, checker
 
     def issue(self, ticket, start, segment, *, valid_until):

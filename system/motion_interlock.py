@@ -630,18 +630,31 @@ class MotionInterlock:
                                      self.policy_revision, self.fault_reason, len(self._reservations),
                                      len(self._accepted), len(self._unresolved), self._evidence_revision)
 
+    @property
+    def arm_closing(self):
+        with self.sync_lock:
+            return self._arm_closing
+
     def begin_arm_close(self, *, ticket=None):
-        """Atomically fence future grants/commands if the expected owner still matches."""
+        """Fence both owners atomically, without disturbing a preceding AGV grant."""
         with self.sync_lock:
             if self._arm_closing or self.owner not in (MotionOwner.NONE, MotionOwner.ARM):
+                return False
+            # Check all ledgers, even after an earlier fault removed the owner.
+            if (any(r.ticket.owner is MotionOwner.AGV for r in self._accepted.values()) or
+                    any(r.ticket.owner is MotionOwner.AGV for r in self._unresolved.values()) or
+                    any(row[0].ticket.owner is MotionOwner.AGV for row in self._reservations.values())):
                 return False
             if self.owner is MotionOwner.NONE:
                 if ticket is not None or self._ticket is not None:
                     return False
             elif (type(ticket) is not PermitTicket or ticket.owner is not MotionOwner.ARM or
-                  ticket != self._ticket or any(x.ticket.owner is MotionOwner.AGV for x in self._unresolved.values())):
+                  ticket != self._ticket or ticket.generation != self.generation or
+                  ticket.issuer_id != self.issuer_id or ticket.environment_revision != self.environment_revision):
                 return False
             self._arm_closing = True
+            if self._standby_target is not None:
+                self._invalidate_arm_standby_locked()
             callbacks = self._revoke_locked("controller close")
         self._notify_revocation(callbacks)
         return True

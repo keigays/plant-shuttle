@@ -654,5 +654,120 @@ class ControllerIntegrationTests(unittest.TestCase):
 
 
 
+
+    def test_D13_controller_import_has_no_worker_or_device(self):
+        import subprocess
+        import sys
+        code = ("import threading, sys; before=tuple(threading.enumerate()); "
+                "import arm.arm_controller; "
+                "assert tuple(threading.enumerate()) == before; "
+                "assert 'pydobot' not in sys.modules; "
+                "assert 'serial' not in sys.modules")
+        result=subprocess.run([sys.executable,"-c",code],capture_output=True,text=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_D14_same_revision_distinct_policy_rejected_at_construction(self):
+        self.make()
+        policy=replace(self.w.policy,max_speed=self.w.policy.max_speed+1)
+        checker=WorkspaceChecker(policy)
+        before=self.i.snapshot()
+        with self.assertRaises((ValueError,RuntimeError)):
+            ArmController(self.com,checker,self.s,self.i,policy=self.policy,clock=self.clock)
+        self.assertEqual(self.i.snapshot(),before)
+        self.assertEqual(self.b.log,[])
+
+    def test_D15_missing_route_approval_alone_blocks_initialize(self):
+        self.make()
+        self.i.set_evidence_epoch("route_approved","changed")
+        t=self.i.grant_arm(OperationKind.INITIALIZE)
+        self.assertIsNotNone(t)
+        result=self.c.initialize(ticket=t)
+        self.assertFalse(result.ok)
+        self.assertNotIn("connect",self.ops())
+        self.assertNotIn("submit",self.ops())
+        self.assertIsNotNone(self.i.fault_reason)
+
+    def test_D16_check_path_outside_workspace_is_unreachable_without_submit(self):
+        self.make()
+        t=self.grant()
+        before=len(self.submits())
+        d=self.c.check_path(MotionPath((self.segment(11),)),ticket=t)
+        self.assertIs(d.status,PathStatus.UNREACHABLE)
+        self.assertEqual(len(self.submits()),before)
+        self.assertIsNone(self.i.fault_reason)
+
+    def test_D17_authorization_environment_and_policy_change_before_send(self):
+        for mode in ("environment","policy"):
+            with self.subTest(mode=mode):
+                self.make()
+                t=self.grant()
+                original=self.c.issuer.issue
+                captured=[]
+                def issue(*args,**kwargs):
+                    auth=original(*args,**kwargs)
+                    self.assertIsNotNone(auth)
+                    captured.append(auth)
+                    if mode=="environment":
+                        self.i.update_environment_revision("changed-environment")
+                    else:
+                        self.i.update_policy_revision("changed-policy")
+                    return auth
+                before=len(self.submits())
+                with patch.object(self.c.issuer,"issue",side_effect=issue):
+                    r=self.c.move_to(self.segment(1),ticket=t)
+                self.assertEqual(len(captured),1)
+                self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+                self.assertFalse(r.acceptance_may_have_occurred)
+                self.assertEqual(len(self.submits()),before)
+                self.assertIsNotNone(self.i.fault_reason)
+                self.assertIsNone(self.i.grant_agv())
+
+    def test_D18_postcompletion_pose_mismatch_and_fault(self):
+        for mode in ("mismatch","fault"):
+            with self.subTest(mode=mode):
+                self.make(max_polls=3)
+                t=self.grant()
+                def complete(token,deadline):
+                    self.b.pose=Pose(2 if mode=="mismatch" else 1,0,0,0)
+                    self.b.motion=DeviceMotion.STOPPED
+                    if mode=="fault":
+                        self.b.fault=True
+                    return Evidence(token,self.clock(),MotionStatus.COMPLETED)
+                for _ in range(3):
+                    self.b.script("completion",complete)
+                result=self.c.execute_path(MotionPath((self.segment(1),self.segment(3))),ticket=t)
+                self.assertFalse(result.completed)
+                self.assertEqual(len(result.results),1)
+                self.assertIsNot(result.results[0].outcome.status,MotionStatus.COMPLETED)
+                self.assertTrue(result.results[0].acceptance_may_have_occurred)
+                self.assertEqual(len(self.submits()),2)
+                self.assertFalse(self.c.is_standby_confirmed())
+                self.assertIsNone(self.i.grant_agv())
+
+    def test_D19_delayed_completion_cannot_publish_success(self):
+        self.make(timeout=.15)
+        t=self.grant()
+        entered,resume=Event(),Event()
+        def complete(token,deadline):
+            entered.set()
+            if not resume.wait(2):
+                raise RuntimeError("test gate expired")
+            self.b.pose=Pose(1,0,0,0)
+            self.b.motion=DeviceMotion.STOPPED
+            return Evidence(token,self.clock(),MotionStatus.COMPLETED)
+        self.b.script("completion",complete)
+        try:
+            r=self.c.execute_path(MotionPath((self.segment(1),self.segment(2))),ticket=t)
+            self.assertTrue(entered.is_set())
+            self.assertFalse(r.completed)
+            self.assertIs(r.results[0].outcome.status,MotionStatus.UNKNOWN)
+            self.assertTrue(r.results[0].acceptance_may_have_occurred)
+            self.assertEqual(len(self.submits()),2)
+        finally:
+            resume.set()
+        self.assertTrue(self.com.wait_until_idle(2))
+        self.assertFalse(self.c.is_standby_confirmed())
+        self.assertIsNone(self.i.grant_agv())
+
 if __name__=="__main__":
     unittest.main()

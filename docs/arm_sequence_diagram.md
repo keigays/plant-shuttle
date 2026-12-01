@@ -1,5 +1,5 @@
-# アーム シーケンス図 v0.4
-2026-11-30 / AI実装用基本設計案
+# アーム シーケンス図 v0.5
+2026-12-01 / AI実装用基本設計案
 
 関連：arm_external_interface.md、arm_operation_spec.md、arm_class_diagram.md。内部呼び出しは提案であり実機APIではない。数値、監視方式、原点復帰手順はTBD。全図に異常監視・停止優先を適用する。Sはシステム統括、MはArmManager、CはArmController、DはArmCommunication、RはDobot。
 
@@ -11,7 +11,7 @@ sequenceDiagram
  participant C as ArmController
  participant D as ArmCommunication
  participant R as Dobot
- S->>S: AGV停止と起動許可を確認
+ S->>S: AGV停止確認・ARM排他許可取得
  S->>M: initialize()
  M->>M: 必須設定・許可確認
  alt 設定または許可が不足
@@ -74,10 +74,11 @@ sequenceDiagram
  participant C as ArmController
  S->>S: AGV停止・校正・座標鮮度・ID除外・排他許可確認
  S->>M: pollinate_batch(targets)
- M->>M: 全入力検証、BUSYへ遷移
+ M->>M: 全入力検証・許可確認
  alt 不正入力または許可なし
   M-->>S: REJECTED、動作なし
  else 受付
+  M->>M: BUSYへ遷移
   loop 入力順（異常で中断）
    M->>C: get_pose()
    C-->>M: current_pose
@@ -107,7 +108,7 @@ sequenceDiagram
   alt 異常なし
    M->>C: move_to_standby() / SEQ-05
    C-->>M: 帰還結果
-   M-->>S: BatchResult（帰還失敗ならABORTED）
+   M-->>S: FINISHED（帰還確認成功）またはABORTED（失敗・花別結果保持）
   else 異常中断
    Note over M,C: SEQ-06の停止処理。自動帰還なし
    M-->>S: ABORTED、部分結果、待機未確認
@@ -174,7 +175,7 @@ sequenceDiagram
   S->>S: AGV移動禁止、異常通知
  end
 ```
-バッチ内部の帰還時も同じCの手順を使う。許可の変更は原子的に行う提案。待機姿勢・許可の有効期限はTBD。
+バッチ内部の帰還時も同じCの手順を使う。許可の変更はIF-051に従い原子的に行う提案。待機姿勢・許可の有効期限はTBD。
 
 ## SEQ-06 異常停止と復旧（IF-025, IF-032, IF-046）
 ```mermaid
@@ -195,7 +196,7 @@ sequenceDiagram
  F->>F: 新規命令禁止・異常ラッチ
  F->>D: request_stop()
  D->>R: 検証済み停止命令（通信可能時）
- D-->>F: 停止確認または確認不能
+ D-->>F: 命令送信結果と停止確認または確認不能
  F-->>M: 停止結果
  M-->>S: 異常通知、部分結果（バッチ中の場合）
  S->>S: AGV移動禁止、受粉禁止
@@ -292,3 +293,6 @@ sequenceDiagram
 
 ## v0.4 開発範囲
 `feature_priority.md` を参照。長期ID・40日履歴は将来要件として維持するが、今回のデモの必須完成条件ではない。優先度はチーム承認前の案。安全条件は省略不可。
+
+## v0.5 共通注記
+IF-051〜056を全図に適用する。統括がARM許可を保持している間はAGV許可を付与しない。正常帰還確認後のみARM許可を解除してAGV許可へ切替可能。異常時は双方禁止を維持し人の復旧許可を待つ。接続・通信・移動・停止の待機は有限期限を持つ。期限値・実機停止手段・監視方式はTBD。SEQ-03の入力拒否ではBUSYへ遷移しない。

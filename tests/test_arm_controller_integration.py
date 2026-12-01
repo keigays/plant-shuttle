@@ -462,6 +462,139 @@ class ControllerIntegrationTests(unittest.TestCase):
         self.assertFalse(self.c.is_standby_confirmed())
         self.assertIsNone(self.i.grant_agv())
 
+    def test_D01_timeout_after_ledger_acceptance_before_worker_flag(self):
+        self.make(timeout=.12)
+        t=self.grant()
+        accepted,resume=Event(),Event()
+        original=self.i.accept_command
+        def accept(reservation):
+            result=original(reservation)
+            if reservation.operation.value=="move" and result:
+                accepted.set()
+                if not resume.wait(2):
+                    raise RuntimeError("test gate expired")
+            return result
+        before=len(self.submits())
+        try:
+            with patch.object(self.i,"accept_command",side_effect=accept):
+                r=self.c.move_to(self.segment(1,phase=MotionPhase.POLLEN_CONTACT),ticket=t)
+                self.assertTrue(accepted.is_set())
+                self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+                self.assertTrue(r.acceptance_may_have_occurred)
+                self.assertTrue(self.com.quarantined)
+                self.assertIsNotNone(self.i.fault_reason)
+        finally:
+            resume.set()
+        self.assertTrue(self.com.wait_until_idle(2))
+        self.assertEqual(len(self.submits()),before)
+        self.assertIsNone(self.i.grant_agv())
+
+    def test_D02_obsolete_unaccepted_timeout_does_not_revoke_current_owner(self):
+        # Isolate the timeout boundary using a synthetic expired request.
+        # No hardware or worker submission; current owner is a real issued ticket.
+        from concurrent.futures import Future
+        from arm.arm_communication import _Request
+        from system.motion_interlock import CommandKind
+        self.make()
+        old=self.initialize(release=False)
+        reservation=self.i.reserve_command(old,CommandKind.READ_POSE,deadline=self.clock()+.1)
+        self.assertIsNotNone(reservation)
+        self.assertTrue(self.i.cancel_reservation(reservation))
+        self.assertTrue(self.i.release(old))
+        new=self.i.grant_arm(OperationKind.STANDBY)
+        self.assertIsNotNone(new)
+        req=_Request(old.generation,self.clock(),lambda _:None,Future(),"pose_evidence",
+                     reservation=reservation,real_deadline=monotonic()-1)
+        before=self.i.snapshot()
+        log=list(self.b.log)
+        with self.assertRaises(CommunicationError) as error:
+            self.com._wait(req)
+        self.assertFalse(error.exception.acceptance_unknown)
+        self.assertEqual(self.i.snapshot(),before)
+        self.assertEqual(self.b.log,log)
+        self.assertFalse(self.com.quarantined)
+        self.assertIsNone(self.i.fault_reason)
+
+    def test_D03_pose_fault_missing_disconnect(self):
+        for mode in ("fault","unknown_fault","missing","disconnect"):
+            with self.subTest(mode=mode):
+                self.make()
+                t=self.grant()
+                status={
+                    "fault":DeviceStatus(True,Pose(0,0,0,0),DeviceMotion.STOPPED,True),
+                    "unknown_fault":DeviceStatus(True,Pose(0,0,0,0),DeviceMotion.STOPPED,None),
+                    "missing":DeviceStatus(True,None,DeviceMotion.STOPPED,False),
+                    "disconnect":DeviceStatus(False,None,DeviceMotion.UNKNOWN,None)
+                }[mode]
+                self.b.script("observe",lambda session,deadline: Observation(session,self.clock(),status))
+                with self.assertRaises(CommunicationError):
+                    self.c.get_pose(ticket=t)
+                self.assertIsNotNone(self.i.fault_reason)
+
+    def test_D04_pending_deadline_and_monitor_cap(self):
+        self.make(timeout=.12, max_polls=100,
+                  wait=lambda duration,event:self.clock.advance(.13))
+        t=self.grant()
+        r=self.c.move_to(self.segment(1),ticket=t)
+        self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+        self.assertTrue(r.acceptance_may_have_occurred)
+        self.assertIsNotNone(self.i.fault_reason)
+        self.assertIsNone(self.i.grant_agv())
+        token=self.submits()[-1][0]
+        self.assertEqual([x[2][0] for x in self.b.log if x[0]=="completion"].count(token),1)
+        # All normal backend deadlines in the movement are capped, not the
+        # independent stop deadline.
+        for op,_,args in self.b.log:
+            if op in ("observe","submit","completion"):
+                self.assertLessEqual(args[-1],1.12+1e-9)
+
+    def test_D05_setting_pending_expires_without_move(self):
+        self.make(timeout=.12, max_polls=100,
+                  wait=lambda duration,event:self.clock.advance(.13))
+        t=self.i.grant_arm(OperationKind.INITIALIZE)
+        r=self.c.initialize(ticket=t)
+        self.assertFalse(r.ok)
+        self.assertEqual(len(self.submits()),1)
+        self.assertIsNone(self.submits()[0][1])
+        self.assertIsNotNone(self.i.fault_reason)
+
+    def test_D06_poll_budget_shared_across_segments(self):
+        self.make(max_polls=3)
+        t=self.grant()
+        self.scripted_command(pending=True)
+        self.scripted_command(pending=True)
+        r=self.c.execute_path(MotionPath((self.segment(1),self.segment(2))),ticket=t)
+        self.assertFalse(r.completed)
+        self.assertEqual(len(r.results),2)
+        self.assertIs(r.results[0].outcome.status,MotionStatus.COMPLETED)
+        self.assertIs(r.results[1].outcome.status,MotionStatus.UNKNOWN)
+        self.assertTrue(r.results[1].acceptance_may_have_occurred)
+        tokens=[x[0] for x in self.submits()[1:]]
+        self.assertEqual([x[2][0] for x in self.b.log if x[0]=="completion" and x[2][0] in tokens],
+                         [tokens[0],tokens[0],tokens[1]])
+
+    def test_D07_diagnostic_unknown_and_current_expired_proof(self):
+        self.make()
+        t=self.grant()
+        before=len(self.submits())
+        self.b.pose=Pose(11,0,0,0)
+        d=self.c.check_path(MotionPath((self.segment(1),)),ticket=t)
+        self.assertIs(d.status,PathStatus.UNKNOWN)
+        self.assertEqual(len(self.submits()),before)
+        self.assertIsNotNone(self.i.fault_reason)
+
+    def test_D08_pose_predicate_exception_and_nonbool_at_standby(self):
+        for predicate in (lambda a,b:1,lambda a,b:(_ for _ in ()).throw(ValueError("bad predicate"))):
+            with self.subTest(predicate=predicate):
+                self.make()
+                t=self.grant()
+                self.com.pose_matches=predicate
+                r=self.c.move_to_standby(ticket=t)
+                self.assertFalse(r.ok)
+                self.assertFalse(self.c.is_standby_confirmed())
+                self.assertIsNone(self.i.grant_agv())
+
+
 
 if __name__=="__main__":
     unittest.main()

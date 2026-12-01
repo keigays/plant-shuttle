@@ -59,9 +59,15 @@
 | SM-18 | 複数監視要求 | 集約・有限期限 |
 | SM-19 | 停止後の許可照会・復旧要求 | False、自動復旧なし |
 | SM-20 | 不正理由・期限設定 | 拒否、既存ラッチ維持 |
-| SM-21 | monitor中のgeneration/環境/policy/session変化 | 旧正常結果不採用 |
-| SM-22 | monitor中のsource epoch/sequence・証拠revision更新 | 旧応答不採用、古い証拠の上書きなし |
+| SM-21 | monitor中のgeneration/環境/policy/session変化、StatusEvidenceの別session | 旧正常結果不採用 |
+| SM-22 | monitor中のsource epoch/採用済みsequence・証拠revision更新、StatusEvidence旧epoch/sequence | 旧応答不採用、古い証拠の上書きなし |
 | SM-23 | 正常release後に別ownerへ切替、旧監視応答 | False、旧応答だけで新ownerを停止しない |
 | SM-24 | 同時監視要求と期限到達 | context/期限/結果共有、延長なし |
 | SM-25 | 現行ARM許可中に証拠消失・旧応答 | revoke、双方禁止 |
+| SM-26 | read_status_evidenceの正常発行・採用 | backend観測時刻保持、券/監視ID/予約ID/session/epoch/sequence一致、採用時だけ証拠revision更新 |
+| SM-27 | 別監視ID・別予約ID・未発行/使用済みサンプル | 拒否、再採用なし |
+| SM-28 | 古い/未来観測、期限一致、鮮度上限超過 | 正常採用なし、現行ARM監視は停止側 |
+| SM-29 | backend不正型/切断/例外、fault不明・motion不明 | 正常証拠を生成/採用しない、既存read_statusの代替値を流用しない |
+| SM-30 | 同時刻で新sequence、epoch変更後の旧sequence、発行後採用前の別更新 | 新sequenceの正当な初回採用のみ許容、旧応答拒否 |
+| SM-31 | 監視期限超過後の遅延応答・同時監視 | 発行/採用禁止、context消費、期限延長なし、未解消隔離維持 |
 IT-09,13〜18はT05の論理統括境界でも検証。IT-19の停止公開結果変換、IT-20の花結果分類はT08。T06/T08の監視ライフサイクルと経路承認、T10の実AGV排他、T09の物理停止保証は未検証。実行件数・仕様ID対応・結果は台帳に記録。

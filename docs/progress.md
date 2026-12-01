@@ -95,3 +95,6 @@ ArmManagerの設計・実装・7試験と指定環境用 tests/run_t08_mock.ps1 
 
 ## T06〜T08 独立品質監査対応（2026-12-02）
 Claude Codeの静的監査対象 a41b20cddbb95d42f338b0595c813eb4a56a031a。重大0・重要8・軽微11・提案4（報告上の分類）。全50仕様の独立照合は未完了。人の承認を受け、確定仕様内で修正。詳細は t06_t08_independent_review_followup.md。修正版の実測・限定独立再レビュー・マージは未実施。反復試験を原則廃止し、13スイート各1回。実機操作は別承認。
+
+## 独立監査対応版の実測（2026-12-02）
+対象 `c75e703f05746e7b62cecce167d0513f23652508`。ユーザー提供PowerShellログで指定Windows Anaconda plant-shuttle Python 3.14.10、HEAD一致、13スイート各1回、全312件成功、失敗0、スキップ報告0、追加反復0、全ExitCode 0、スクリプト最終成功表示を確認。内訳：ArmManager10、Pollination8、ArmCommunication38、MotionInterlock37、SafetyManager44、Controller統合44、close21、Controller3、待機証拠15、models40、mock6、workspace28、T05回帰18。試験内時間の合計4.218秒（起動等を含まない）。修正版の限定独立レビューは未実施。AGV解除・周期監視・物理帰還経路等は未解決。実機接続・mainマージなし。文書のみの追記では同じコードの再実行不要。

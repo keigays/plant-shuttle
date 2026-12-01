@@ -6,10 +6,12 @@
 | 基本設計 v0.5 | main反映済み | IF-051〜059と関連資料を更新 |
 | 共通データ型詳細・テスト設計 | レビュー完了 | arm_models_design.md、arm_models_test_spec.md |
 | 共通データ型実装 | main反映済み | arm/models.py、tests/test_arm_models.py。指定環境でMD-01〜40全件成功（T02） |
-| 通信詳細設計 | 設計案作成・レビュー待ち | T03: pydobot_source_review.md、arm_communication_design.md、arm_communication_test_spec.md |
+| 通信詳細設計 | 初回レビュー済み・2件追補・差分確認待ち | T03: pydobot_source_review.md、arm_communication_design.md、arm_communication_test_spec.md |
 | モック通信 | 未着手 | T04 |
 | 安全・制御・受粉・統括 | 未着手 | T05〜T08 |
 | 実機・統合検証 | 未実施 | 安全条件未確定 |
 画像処理は過去の技術検証で映像・内部校正・花検出と中心抽出の完了報告あり。XYZ推定・座標変換の精度検証・花ID照合は未完了。AGV側の最新実装状況は未確認。
-次：T03のソースハッシュ照合・独立レビューとバックエンド方針承認。PR #2はmainへマージ済み（fbe49aa）。T04はモックのみ。実機操作は不要。
+次：T03初回レビューの2件修正差分を確認し、モック先行方針とPR #3のマージ承認を得る。PR #2はmainへマージ済み（fbe49aa）。T04はモックのみ。実機操作は不要。
 初回T01レビュー：重大1・重要2・軽微1。指摘への設計追補を実施、再レビューでT02開始可能と判定。通信競合の具体化はT03/T04、モデルテスト具体化はT02へ引継ぎ。
+
+T03初回レビュー（040b28e）：ハッシュ全件一致、重要2件。接続失敗理由取得と完了証拠・純粋姿勢判定を追補。実機方式の最終選定は別ゲート。

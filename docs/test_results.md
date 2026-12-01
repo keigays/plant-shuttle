@@ -143,3 +143,6 @@ R06-D01/02をコード修正、D01〜12追加。docs/t06_test_traceability.md �
 
 ## T06-D初回最終回帰・反復実測（2026-12-02）
 対象6ba9a4fb927284c3aab43530df003e8f353ca8e0。ユーザー提供ログで指定Anaconda plant-shuttle Python 3.14.10とHEAD一致確認。11スイートを個別 unittest discover -s tests -p <filename> -v で実行し、M3/I35/B19/A15/MD40/AC38/MC6/WS28/IL37/SM44/R05 18、計283件全成功。AC38/IL37/SM44/I35を各3回追加実行し462件全成功。合計745件、23実行すべてOK・ExitCode 0、失敗/skipなし。D01〜12成功（反復含む）。R06-D01/02は対象試験範囲で合格。残存10仕様条件の補完・独立レビュー・実機検証は未完了。
+
+## T06-D実測（2026-12-02）
+対象6ba9a4fb927284c3aab43530df003e8f353ca8e0。ユーザー提供ログで指定Anaconda plant-shuttle Python 3.14.10確認。11ファイルの個別unittest discoverで283件全成功（3/35/19/15/40/38/6/28/37/44/18）。AC38/IL37/SM44/I35を各3回追加反復、462件全成功。合計745件、23実行すべてOK/ExitCode 0。D01〜12成功。残存10仕様の補完と独立レビューは未完了。実機なし。

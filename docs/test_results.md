@@ -82,3 +82,27 @@ AC 38、IL 37、SM 37をそれぞれ3回追加実行し、114+111+111=336件す�
 IT-09は排他台帳テスト、IT-13〜18はAC/IL/SMの通信モック統合条件で確認。実AGV、実機通信、物理停止、T06/T08の実システム接続は未検証。以前の183件、195件、528件成功記録は履歴として保持し、今回の203件・追加336件とは別集計。
 
 T05最終差分レビュー（d6424b5）：静的照合、再実行なし。Codex報告203成功＋追加336成功を保持。F05-01〜03の追加検証未実施、T05完了保留。
+
+## T05 F05-01〜03限定修正後の最終検証（2026-12-01）
+環境：Anaconda plant-shuttle / Python 3.14.10。指定 `python.exe` と `sys.executable` の一致を確認。テスト呼出しごとに90秒の実時間上限を設定。テスト対象はtests/内の指定モックテストのみで、実機接続・既存技術検証スクリプト実行なし。
+
+| 個別スイート | 成功 | 失敗 | スキップ |
+|---|---:|---:|---:|
+| MD / test_arm_models.py | 40 | 0 | 0 |
+| AC / test_arm_communication.py | 38 | 0 | 0 |
+| MC / test_mock_communication.py | 5 | 0 | 0 |
+| WS / test_workspace.py | 28 | 0 | 0 |
+| IL / test_motion_interlock.py | 37 | 0 | 0 |
+| SM / test_safety_manager.py | 44 | 0 | 0 |
+| R05 / test_t05_review_regressions.py | 18 | 0 | 0 |
+| 合計 | 210 | 0 | 0 |
+
+修正前の再現試験はSafetyManagerスイート42件中38成功・4失敗。4失敗のうち3件は実装不具合（未解消MOVE中の正常監視失効、現券証拠期限切れでread_completionが失効しない、結果公開前status証拠採用）。残る1件は期限到達時にworkerが例外を返す既存契約に対し、追加テストが正常値返却を誤って期待したテスト条件の誤りで、期待値を修正した。修正後はSafetyManager 44件が全成功。
+
+F05-01はSTANDBYとPOLLINATIONの各2区間を実ArmCommunication/MotionInterlock/SafetyManager/WorkspaceChecker/MockCommunicationで実行。各区間で新しい停止姿勢、承認、send_move、MOVING監視、完了、新姿勢、次区間、待機位置の終了証拠、releaseを確認。未解消MOVEのないMOVING、fault/UNKNOWN/期限切れは拒否。
+F05-02は現券証拠期限切れ・未解消MOVE中にread_completionを呼び、券失効・異常ラッチ・stopバックエンド優先実行、completion backendへ到達しないことを検証。旧券で現ownerを失効させない既存回帰も成功。
+F05-03はEvent同期で発行とworker結果公開を分離し、未公開採用、発行後取消、context期限後、異常失効後の遅延結果を拒否することを確認。遅延結果は最新status/faultを上書きしない。
+
+AC 38、IL 37、SM 44を各3回追加反復し、114+111+132=357成功。F05-03競合テスト3件を各3回追加実行し9成功。追加反復は合計366成功・0失敗・0スキップ。有限Event待ち、join、subprocess 90秒上限を使用。旧183/195/528件および前回203+336件は履歴として保持し、今回210件+366件と混合しない。
+
+対応表にF05-01〜03の条件・テスト・実測結果を追記。5管理資料のUTF-8再読込と日本語確認済み。旧対応表の文字化け原因は不明のまま記録。IT-09/13〜18は従来どおりモック・台帳テストの範囲のみ。実AGV通信、実機、物理停止、T06/T08実システム統合は未検証。PR #6は未マージ。

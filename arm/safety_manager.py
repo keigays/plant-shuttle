@@ -56,15 +56,22 @@ class SafetyManager:
                 return False
             evidence = self.interlock.latest_status_evidence()
             pose = self.interlock.latest_pose_evidence()
-            pose_ok = (ticket.kind is OperationKind.INITIALIZE or
-                       (pose is not None and pose.session_id == self.interlock.session_id() and
-                        pose.environment_revision == self.interlock.environment_revision and
-                        pose.observed_at <= self.clock() < pose.valid_until))
-            return (pose_ok and evidence is not None and evidence.ticket == ticket and
-                    evidence.session_id == self.interlock.session_id() and
-                    evidence.status.connected is True and evidence.status.fault is False and
-                    evidence.status.motion.value != "unknown" and
-                    evidence.observed_at <= self.clock() < evidence.valid_until)
+            unresolved_move = self.interlock.has_unresolved_move(ticket)
+            pose_ok = (pose is not None and pose.session_id == self.interlock.session_id() and
+                       pose.environment_revision == self.interlock.environment_revision and
+                       pose.observed_at <= self.clock() < pose.valid_until)
+            status_ok = (evidence is not None and evidence.ticket == ticket and
+                         evidence.session_id == self.interlock.session_id() and
+                         evidence.status.connected is True and evidence.status.fault is False and
+                         evidence.status.motion.value != "unknown" and
+                         evidence.observed_at <= self.clock() < evidence.valid_until)
+            if not status_ok:
+                return False
+            if evidence.status.motion.value == "moving" and not unresolved_move:
+                return False
+            if not pose_ok and not unresolved_move and ticket.kind is not OperationKind.INITIALIZE:
+                return False
+            return True
 
     @property
     def monitor_waiter_count(self):

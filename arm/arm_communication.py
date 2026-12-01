@@ -362,6 +362,9 @@ class ArmCommunication:
                                                               token=req.reservation.command_token)
                             else:
                                 self.interlock.finish_command(req.reservation, resolution="RESOLVED")
+                            if (req.kind == "status_evidence" and
+                                    not self.interlock.publish_status_result(req.reservation, result)):
+                                raise CommunicationError("monitor result no longer publishable", False)
                         except Exception as ledger_error:
                             req.ledger_failed = True
                             raise CommunicationError("command completion ledger failed", True) from ledger_error
@@ -590,13 +593,16 @@ class ArmCommunication:
 
     def read_completion(self, token, *, ticket=None):
         if self.interlock is not None:
-            from system.motion_interlock import CommandKind, MotionOwner
+            from system.motion_interlock import CommandKind, MotionOwner, PermitTicket
             # Reject a stale/wrong-owner caller before inspecting the command
             # token. A bad caller must not revoke a healthy current owner.
-            if (ticket is None or ticket.owner is not MotionOwner.ARM or
-                    self.interlock.current_ticket() != ticket or
-                    not self.interlock.validate(ticket, CommandKind.COMPLETION)):
-                return MotionOutcome(MotionStatus.UNKNOWN, "completion ticket invalid")
+            with self.interlock.sync_lock:
+                if (type(ticket) is not PermitTicket or ticket.owner is not MotionOwner.ARM or
+                        self.interlock.current_ticket() != ticket):
+                    return MotionOutcome(MotionStatus.UNKNOWN, "completion ticket invalid")
+                if not self.interlock.validate(ticket, CommandKind.COMPLETION):
+                    self.interlock.revoke("current completion ticket proof invalid or expired")
+                    return MotionOutcome(MotionStatus.UNKNOWN, "completion ticket invalid")
         if type(token) is not CommandToken:
             raise TypeError("token must be CommandToken")
         with self._cv:

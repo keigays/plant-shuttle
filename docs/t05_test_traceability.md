@@ -215,3 +215,13 @@
 | R05 | 18 | 0 | 0 |
 
 前回報告の183件、195件、528件は履歴として維持し、今回実測とは混合しない。実機通信・実AGV・物理停止は未実施。
+
+## F05-01〜03 限定修正の追跡
+
+| 仕様ID | 具体的な検証条件 | テストファイル・メソッド | 検証方法 | 実測結果 | 残存課題 |
+|---|---|---|---|---|---|
+| F05-01 | 移動受付後に旧停止姿勢証拠を使わず、同一現券の未解消MOVEと有効な既知statusがある正常移動中はmonitor/motion_allowedを許可する。未解消MOVEなしのMOVINGは拒否。次区間には新しい停止姿勢を要求する。STANDBY/POLLINATION双方で2区間のsend_move→MOVING監視→完了→新姿勢→次区間→終了証拠→正常releaseを通す。 | tests/test_safety_manager.py: test_F05_01_monitor_accepts_normal_moving_state_only_for_unresolved_move, test_F05_01_uncommanded_moving_status_is_rejected, test_F05_01_full_standby_and_pollination_segment_flows_release_normally | ArmCommunication + MotionInterlock + SafetyManager + WorkspaceChecker + MockCommunicationのworker統合。券、未解消台帳、状態、完了姿勢、releaseを確認 | PASS (SM suite 44/44; both purposes complete two segments) | 実機移動中status、実機停止姿勢証拠、T06/T08周期監視は未検証 |
+| F05-02 | read_completionは共有ロック下で券型/owner/現券一致を先に確認。古い/不正券は副作用なし。未解消MOVE中に現券証拠が期限切れなら双方禁止・異常ラッチ・停止優先へ移行し、completion通信は実行しない。 | tests/test_safety_manager.py: test_F05_02_completion_with_expired_current_proof_revokes_unresolved_move; tests/test_t05_review_regressions.py: test_R05_01_stale_completion_ticket_does_not_revoke_current_owner | 擬似時計で期限を進めてread_completionを実呼出し。owner/fault、stop backend操作、completion backend不在を確認。旧券回帰で現owner維持とbackend無操作を確認 | PASS (focused F05 7/7; regression 18/18) | 実機停止成立・物理停止確認は未検証 |
+| F05-03 | 発行直後でworker結果公開前の証拠を拒否。発行後のcontext取消・期限到達・異常失効後も証拠を拒否。遅延結果でstatus/fault/取消状態を上書きしない。 | tests/test_safety_manager.py: test_F05_03_unpublished_status_evidence_cannot_be_adopted, test_F05_03_cancelled_or_expired_status_result_is_not_adopted, test_F05_03_delayed_status_result_cannot_replace_revoked_state | Eventでissue/公開を分離。取消・擬似期限進行・revokeを公開前に競合させ、採用結果とfault/latest statusを検査 | PASS (3 tests; 3 additional repetitions each, 9/9) | 通信機器固有の遅延・切断挙動は未検証 |
+
+今回の指定7スイート個別実行：MD40、AC38、MC5、WS28、IL37、SM44、R05 18、合計210成功/0失敗/0スキップ。AC/IL/SMの各3回追加反復357成功。F05-03各3回追加反復9成功、追加反復合計366成功。過去の183、195、528件と前回203+336件は履歴として保持し、今回結果と合算しない。旧文字化けファイルの原因は特定できていない。管理資料はUTF-8で保存・再読込し、日本語とGit blobの内容を確認する。

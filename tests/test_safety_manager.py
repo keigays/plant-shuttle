@@ -91,6 +91,178 @@ class SafetyManagerTests(unittest.TestCase):
         self.assertTrue(s.monitor())
         self.assertTrue(s.motion_allowed())
 
+    def test_F05_01_monitor_accepts_normal_moving_state_only_for_unresolved_move(self):
+        clock,i,t,b,self.com,s=setup(OperationKind.STANDBY)
+        self.com.read_pose_evidence(ticket=t)
+        self.assertTrue(s.monitor())
+        segment,authorization=self.make_move_authorization(clock,i,t,self.com)
+        token=self.com.send_move(segment,ticket=t,segment_authorization=authorization)
+        b.motion=DeviceMotion.MOVING
+        self.assertTrue(s.monitor(), "a current unresolved MOVE is monitored while its old pose is invalidated")
+        self.assertEqual(i.snapshot().unresolved,1)
+        self.assertEqual(i.current_ticket(),t)
+        self.assertIsNone(i.fault_reason)
+        b.command_status[token]=MotionStatus.COMPLETED
+        b.pose=segment.command_pose
+        b.motion=DeviceMotion.STOPPED
+        self.assertEqual(self.com.read_completion(token,ticket=t).status,MotionStatus.COMPLETED)
+        self.com.read_pose_evidence(ticket=t)
+        self.assertTrue(s.monitor())
+
+    def test_F05_02_completion_with_expired_current_proof_revokes_unresolved_move(self):
+        clock,i,t,b,self.com,s=setup(OperationKind.STANDBY)
+        self.com.read_pose_evidence(ticket=t)
+        segment,authorization=self.make_move_authorization(clock,i,t,self.com)
+        token=self.com.send_move(segment,ticket=t,segment_authorization=authorization)
+        self.assertEqual(i.snapshot().unresolved,1)
+        stop_called=Event()
+        from arm.communication_backend import StopEvidence
+        b.script("stop",lambda session,deadline:
+                 (stop_called.set(),StopEvidence(session,clock(),StopSendStatus.SENT,True,False))[1])
+        clock.advance(100)
+        outcome=self.com.read_completion(token,ticket=t)
+        self.assertEqual(outcome.status,MotionStatus.UNKNOWN)
+        self.assertIsNone(i.current_ticket())
+        self.assertEqual(i.owner,MotionOwner.NONE)
+        self.assertIsNotNone(i.fault_reason)
+        self.assertTrue(stop_called.wait(1), "revocation must dispatch stop-priority transport")
+        self.assertTrue(self.com.wait_until_idle(1), "revocation stop must finish within the test bound")
+        operations=[entry[0] for entry in b.log]
+        self.assertIn("stop",operations,"proof expiry must schedule stop-priority transport")
+        self.assertNotIn("completion",operations,"expired completion must be rejected before backend I/O")
+
+    def test_F05_03_unpublished_status_evidence_cannot_be_adopted(self):
+        clock,i,t,b,self.com,s=setup()
+        context=i.begin_monitor(deadline=clock()+.8)
+        issued=Event(); resume=Event(); captured=[]; result=[]
+        publish=i.publish_status_evidence
+        def gated(*args,**kwargs):
+            evidence=publish(*args,**kwargs)
+            captured.append(evidence)
+            issued.set()
+            if not resume.wait(.8): raise TimeoutError("status publication gate release bound")
+            return evidence
+        i.publish_status_evidence=gated
+        def read():
+            try: result.append(self.com.read_status_evidence(ticket=t,context=context))
+            except Exception as exc: result.append(exc)
+        worker=Thread(target=read)
+        worker.start()
+        self.assertTrue(issued.wait(.4))
+        try:
+            self.assertFalse(i.accept_status_evidence(context,captured[0]),
+                             "issued evidence is provisional until worker result publication")
+        finally:
+            resume.set()
+            worker.join(1)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(result),1)
+        self.assertNotIsInstance(result[0],Exception)
+        self.assertTrue(i.accept_status_evidence(context,result[0]))
+
+    def test_F05_03_cancelled_or_expired_status_result_is_not_adopted(self):
+        for cancel,expire in ((True,False),(False,True)):
+            with self.subTest(cancel=cancel,expire=expire):
+                clock,i,t,b,com,s=setup()
+                self.addCleanup(com.close_worker,1)
+                context=i.begin_monitor(deadline=clock()+.8)
+                issued=Event(); resume=Event(); captured=[]; result=[]
+                publish=i.publish_status_evidence
+                def gated(*args,**kwargs):
+                    evidence=publish(*args,**kwargs); captured.append(evidence); issued.set()
+                    if not resume.wait(.8): raise TimeoutError("status gate release bound")
+                    return evidence
+                i.publish_status_evidence=gated
+                worker=Thread(target=lambda:self._capture_result(result,
+                    lambda:com.read_status_evidence(ticket=t,context=context)))
+                worker.start(); self.assertTrue(issued.wait(.4))
+                if cancel: i.cancel_monitor(context)
+                if expire: clock.advance(.8)
+                resume.set(); worker.join(1)
+                self.assertFalse(worker.is_alive())
+                if cancel or expire:
+                    self.assertTrue(result and isinstance(result[0],Exception))
+                else:
+                    self.assertTrue(result and not isinstance(result[0],Exception))
+                    self.assertFalse(i.accept_status_evidence(context,result[0]))
+                self.assertFalse(i.accept_status_evidence(context,captured[0]))
+                com.close_worker(timeout=1)
+                self.assertFalse(com.worker_busy)
+
+    def test_F05_03_delayed_status_result_cannot_replace_revoked_state(self):
+        clock,i,t,b,com,s=setup()
+        self.addCleanup(com.close_worker,1)
+        context=i.begin_monitor(deadline=clock()+.8)
+        issued=Event(); resume=Event(); captured=[]; result=[]
+        publish=i.publish_status_evidence
+        def gated(*args,**kwargs):
+            evidence=publish(*args,**kwargs); captured.append(evidence); issued.set()
+            if not resume.wait(.8): raise TimeoutError("status gate release bound")
+            return evidence
+        i.publish_status_evidence=gated
+        worker=Thread(target=lambda:self._capture_result(result,
+            lambda:com.read_status_evidence(ticket=t,context=context)))
+        worker.start(); self.assertTrue(issued.wait(.4))
+        i.revoke("concurrent abnormal state")
+        resume.set(); worker.join(1)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(result and isinstance(result[0],Exception))
+        self.assertIsNone(i.latest_status_evidence())
+        self.assertEqual(i.fault_reason,"concurrent abnormal state")
+        self.assertFalse(i.accept_status_evidence(context,captured[0]))
+        self.assertEqual(i.fault_reason,"concurrent abnormal state")
+        com.close_worker(timeout=1)
+
+    def test_F05_01_uncommanded_moving_status_is_rejected(self):
+        clock,i,t,b,self.com,s=setup(OperationKind.STANDBY)
+        self.com.read_pose_evidence(ticket=t)
+        b.motion=DeviceMotion.MOVING
+        self.assertFalse(s.monitor())
+        self.assertIsNotNone(i.fault_reason)
+        self.assertIsNone(i.current_ticket())
+
+    def test_F05_01_full_standby_and_pollination_segment_flows_release_normally(self):
+        for kind in (OperationKind.STANDBY,OperationKind.POLLINATION):
+            with self.subTest(kind=kind):
+                clock,i,t,b,com,s=setup(kind)
+                self.addCleanup(com.close_worker,1)
+                com.read_pose_evidence(ticket=t)
+                self.assertTrue(s.monitor())
+                self.assertTrue(s.motion_allowed())
+                phase=MotionPhase.TRANSFER
+                policy=WorkspacePolicy(
+                    WorkspaceLimits(AxisRange(-10,10),AxisRange(-10,10),AxisRange(-10,10),AxisRange(-180,180)),
+                    (),0,5,(phase,),i.policy_revision)
+                issuer=SegmentAuthorizationIssuer(i,WorkspaceChecker(policy))
+                for index,target in enumerate((Pose(1,0,0,0),Pose(2,0,0,0))):
+                    if index:
+                        com.read_pose_evidence(ticket=t)
+                        b.motion=DeviceMotion.STOPPED
+                        self.assertTrue(s.monitor())
+                    segment=MotionSegment(target,1,phase)
+                    start=i.latest_pose_evidence()
+                    authorization=issuer.issue(t,start,segment,valid_until=clock()+2)
+                    self.assertIsNotNone(authorization)
+                    token=com.send_move(segment,ticket=t,segment_authorization=authorization)
+                    b.motion=DeviceMotion.MOVING
+                    self.assertTrue(s.monitor())
+                    self.assertEqual(i.snapshot().unresolved,1)
+                    b.command_status[token]=MotionStatus.COMPLETED
+                    b.pose=target
+                    b.motion=DeviceMotion.STOPPED
+                    self.assertEqual(com.read_completion(token,ticket=t).status,MotionStatus.COMPLETED)
+                com.read_pose_evidence(ticket=t)
+                self.assertTrue(s.monitor())
+                publish_arm_end(i,clock)
+                self.assertTrue(i.release(t))
+                self.assertEqual(i.owner,MotionOwner.NONE)
+                self.assertEqual(i.snapshot().unresolved,0)
+
+    @staticmethod
+    def _capture_result(results, call):
+        try: results.append(call())
+        except Exception as exc: results.append(exc)
+
     def test_SM_04_unpermitted_and_revoked_are_false(self):
         clock,i,t,b,self.com,s=setup(); i.revoke("test"); self.assertFalse(s.motion_allowed())
 

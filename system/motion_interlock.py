@@ -282,6 +282,7 @@ class MotionInterlock:
         self._status_epoch = uuid4().hex
         self._status_sequence = -1
         self._status_issued = {}
+        self._status_published = set()
         self._status_adopted = -1
         self._status_latest = None
         self._monitor_contexts = {}
@@ -326,6 +327,7 @@ class MotionInterlock:
                 self._reservations.pop(rid, None)
         self._monitor_contexts.clear()
         self._status_issued.clear()
+        self._status_published.clear()
         return tuple(self._listeners)
 
     @staticmethod
@@ -605,6 +607,14 @@ class MotionInterlock:
     def current_ticket(self):
         with self.sync_lock:
             return self._ticket
+
+    def has_unresolved_move(self, ticket):
+        """Whether this exact ARM ticket owns an unresolved MOVE command."""
+        with self.sync_lock:
+            return (type(ticket) is PermitTicket and ticket == self._ticket and
+                    ticket.owner is MotionOwner.ARM and
+                    any(reservation.ticket == ticket and reservation.operation is CommandKind.MOVE
+                        for reservation in self._unresolved.values()))
 
     def session_id(self):
         with self.sync_lock:
@@ -992,6 +1002,7 @@ class MotionInterlock:
             self.generation += 1
             self._monitor_contexts.clear()
             self._status_issued.clear()
+            self._status_published.clear()
             callbacks = tuple(self._release_listeners)
             # Release callbacks only settle in-memory Futures under the shared
             # RLock; invoke before another grant can linearize.
@@ -1016,6 +1027,7 @@ class MotionInterlock:
                     self._reservations.pop(rid, None)
             self._monitor_contexts.clear()
             self._status_issued.clear()
+            self._status_published.clear()
             callbacks = tuple(self._listeners)
         for callback in callbacks:
             try:
@@ -1159,6 +1171,7 @@ class MotionInterlock:
             self._status_adopted = -1
             self._status_latest = None
             self._status_issued.clear()
+            self._status_published.clear()
             self._monitor_contexts.clear()
             self._evidence_revision += 1
 
@@ -1177,6 +1190,7 @@ class MotionInterlock:
             self._status_adopted = -1
             self._status_latest = None
             self._status_issued.clear()
+            self._status_published.clear()
             self._monitor_contexts.clear()
             self._evidence_revision += 1
             if self._ticket is not None and self._ticket.owner is MotionOwner.ARM:
@@ -1251,6 +1265,25 @@ class MotionInterlock:
             for evidence_id, evidence in tuple(self._status_issued.items()):
                 if evidence.monitor_id == getattr(context, "monitor_id", None):
                     self._status_issued.pop(evidence_id, None)
+                    self._status_published.discard(evidence_id)
+
+    def publish_status_result(self, reservation, evidence):
+        """Commit issued status evidence only with its successful worker result."""
+        with self.sync_lock:
+            issued = self._status_issued.get(getattr(evidence, "evidence_id", None))
+            context = self._monitor_contexts.get(getattr(evidence, "monitor_id", None))
+            now = self.clock()
+            if (type(reservation) is not Reservation or
+                    reservation.operation is not CommandKind.READ_STATUS or
+                    type(evidence) is not StatusEvidence or issued != evidence or
+                    evidence.reservation_id != reservation.reservation_id or
+                    reservation.monitor_id != evidence.monitor_id or context is None or
+                    evidence.ticket != reservation.ticket or
+                    not self._monitor_context_current_locked(context) or
+                    now >= min(reservation.deadline, context.deadline, evidence.valid_until)):
+                return False
+            self._status_published.add(evidence.evidence_id)
+            return True
 
     def accept_status_evidence(self, context, evidence):
         with self.sync_lock:
@@ -1258,7 +1291,8 @@ class MotionInterlock:
             if type(evidence) is not StatusEvidence or not self._monitor_context_current_locked(context):
                 return False
             issued = self._status_issued.get(evidence.evidence_id)
-            if issued != evidence or evidence.monitor_id != context.monitor_id or evidence.ticket != context.ticket:
+            if (issued != evidence or evidence.evidence_id not in self._status_published or
+                    evidence.monitor_id != context.monitor_id or evidence.ticket != context.ticket):
                 return False
             if (context.generation != self.generation or context.environment_revision != self.environment_revision or
                 context.policy_revision != self.policy_revision or context.session_id != self._session_id or
@@ -1270,15 +1304,18 @@ class MotionInterlock:
                 evidence.source_sequence <= self._status_adopted):
                 self._monitor_contexts.pop(context.monitor_id, None)
                 self._status_issued.pop(evidence.evidence_id, None)
+                self._status_published.discard(evidence.evidence_id)
                 return False
             if (not evidence.status.connected or evidence.status.fault is not False or
                 evidence.status.motion is DeviceMotion.UNKNOWN):
                 self._monitor_contexts.pop(context.monitor_id, None)
                 self._status_issued.pop(evidence.evidence_id, None)
+                self._status_published.discard(evidence.evidence_id)
                 return False
             self._status_adopted = evidence.source_sequence
             self._status_latest = evidence
             self._evidence_revision += 1
             self._monitor_contexts.pop(context.monitor_id, None)
             self._status_issued.pop(evidence.evidence_id, None)
+            self._status_published.discard(evidence.evidence_id)
             return True

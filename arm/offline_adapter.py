@@ -183,6 +183,7 @@ class OfflineAdapter:
         self._last_index = None
         self._last_token = -1
         self._stop_confirmed = False
+        self._stop_result = None
 
     @property
     def unresolved(self):
@@ -350,6 +351,8 @@ class OfflineAdapter:
 
     def stop(self, session_id, deadline):
         self._claim()
+        if self._stop_result is not None:
+            return self._stop_result
         self._blocked = True
         start = self.clock()
         sent = StopSendStatus.NOT_ATTEMPTED
@@ -357,21 +360,23 @@ class OfflineAdapter:
             try:
                 self._time(deadline)
                 sent = StopSendStatus.UNKNOWN
-                _, _, seq = self._exchange(Frame(STOP, 1), 0, deadline)
+                _, ack_time, seq = self._exchange(Frame(STOP, 1), 0, deadline)
                 sent = StopSendStatus.SENT
                 sample = self._transport.static_sample(seq, deadline)
                 self._time(deadline)
                 if (type(sample) is StaticSample and sample.session == session_id
                         and type(sample.exchange) is int and sample.exchange == seq
                         and type(sample.observed_at) in (int,float) and isfinite(sample.observed_at)
-                        and start <= sample.observed_at <= self.clock() and sample.observed_at < deadline
+                        and max(start, ack_time) <= sample.observed_at <= self.clock() and sample.observed_at < deadline
                         and sample.stopped is True and sample.queue_clear is True):
                     self._stop_confirmed = True
                     self._pending = None
-                    return StopEvidence(session_id, sample.observed_at, sent, True, False)
+                    self._stop_result = StopEvidence(session_id, sample.observed_at, sent, True, False)
+                    return self._stop_result
             except Exception:
                 self._poisoned = True
-        return StopEvidence(session_id, self.clock(), sent, False, self.unresolved or self._poisoned)
+        self._stop_result = StopEvidence(session_id, self.clock(), sent, False, self.unresolved or self._poisoned)
+        return self._stop_result
 
     def disconnect(self, deadline):
         self._claim()

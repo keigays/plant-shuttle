@@ -594,6 +594,64 @@ class ControllerIntegrationTests(unittest.TestCase):
                 self.assertFalse(self.c.is_standby_confirmed())
                 self.assertIsNone(self.i.grant_agv())
 
+    def test_D09_deadline_boundary_before_equal_after(self):
+        for elapsed,expected in ((.0625,True),(.125,False),(.1875,False)):
+            with self.subTest(elapsed=elapsed):
+                self.make(timeout=.5)
+                t=self.grant()
+                original=self.c._budget
+                def budget():
+                    result=original()
+                    result.logical=self.clock()+.125
+                    return result
+                def completion(token,deadline):
+                    self.clock.advance(elapsed)
+                    self.b.pose=Pose(1,0,0,0)
+                    self.b.motion=DeviceMotion.STOPPED
+                    return Evidence(token,self.clock(),MotionStatus.COMPLETED)
+                self.b.script("completion",completion)
+                with patch.object(self.c,"_budget",side_effect=budget):
+                    result=self.c.move_to(self.segment(1),ticket=t)
+                self.assertEqual(result.outcome.status is MotionStatus.COMPLETED,expected)
+                if not expected:
+                    self.assertIsNotNone(self.i.fault_reason)
+
+    def test_D10_postcompletion_contact_observation_invalid(self):
+        self.make()
+        t=self.grant()
+        self.scripted_command(moving_after=True)
+        r=self.c.move_to(self.segment(1,phase=MotionPhase.POLLEN_CONTACT),ticket=t)
+        self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+        self.assertTrue(r.acceptance_may_have_occurred)
+        self.assertFalse(self.c.is_standby_confirmed())
+        self.assertIsNone(self.i.grant_agv())
+
+    def test_D11_current_proof_expired_before_motion(self):
+        self.make()
+        t=self.grant()
+        before=len(self.submits())
+        self.clock.advance(100)
+        r=self.c.move_to(self.segment(1),ticket=t)
+        self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+        self.assertFalse(r.acceptance_may_have_occurred)
+        self.assertEqual(len(self.submits()),before)
+        self.assertIsNotNone(self.i.fault_reason)
+
+    def test_D12_token_completion_exception_stops_suffix(self):
+        self.make()
+        t=self.grant()
+        self.scripted_command()
+        self.b.script("completion",RuntimeError("completion transport failure"))
+        r=self.c.execute_path(MotionPath((self.segment(1),self.segment(2),self.segment(3))),ticket=t)
+        self.assertFalse(r.completed)
+        self.assertEqual(len(r.results),2)
+        self.assertIs(r.results[0].outcome.status,MotionStatus.COMPLETED)
+        self.assertIs(r.results[1].outcome.status,MotionStatus.UNKNOWN)
+        self.assertTrue(r.results[1].acceptance_may_have_occurred)
+        self.assertEqual(len(self.submits()),3)
+        self.assertIsNotNone(self.i.fault_reason)
+
+
 
 
 if __name__=="__main__":

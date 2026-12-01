@@ -312,5 +312,104 @@ class CloseTests(unittest.TestCase):
         self.assert_closed()
 
 
+
+    def test_B20_agv_grant_linearizes_before_concurrent_close(self):
+        self.ready_agv()
+        granted,release_grant,close_entered=Event(),Event(),Event()
+        results,tickets=[],[]
+        original=self.i.grant_agv
+        before=list(self.b.log)
+        def grant():
+            with self.i.sync_lock:
+                tickets.append(original())
+                granted.set()
+                if not release_grant.wait(2):
+                    raise RuntimeError("test gate expired")
+        def close():
+            close_entered.set()
+            results.append(self.c.close())
+        agv=Thread(target=grant)
+        closing=Thread(target=close)
+        agv.start()
+        try:
+            self.assertTrue(granted.wait(.8))
+            self.assertIsNotNone(tickets[0])
+            closing.start()
+            self.assertTrue(close_entered.wait(.8))
+        finally:
+            release_grant.set()
+            agv.join(3)
+            if closing.ident is not None:
+                closing.join(3)
+        self.assertFalse(agv.is_alive())
+        self.assertFalse(closing.is_alive())
+        self.assertEqual(len(results),1)
+        self.assertFalse(results[0].ok)
+        self.assertEqual(self.i.current_ticket(),tickets[0])
+        self.assertIsNone(self.i.fault_reason)
+        self.assertFalse(self.i.arm_closing)
+        self.assertEqual(self.b.log,before)
+
+    def test_B21_shutdown_wait_and_join_share_one_real_deadline(self):
+        t=self.connect()
+        self.assertTrue(self.i.begin_arm_close(ticket=t))
+        self.assertIs(self.s.request_close_stop().confirmation,StopConfirmation.CONFIRMED)
+        self.assertTrue(self.com.wait_until_idle(1))
+        entered,resume,waiting=Event(),Event(),Event()
+        errors=[]
+        join_args=[]
+        def disconnect(deadline):
+            entered.set()
+            if not resume.wait(2):
+                raise RuntimeError("test gate expired")
+            return True
+        def run_disconnect():
+            try:
+                self.com.disconnect()
+            except Exception as exc:
+                errors.append(exc)
+        original_wait=self.com._cv.wait
+        original_join=self.com._worker.join
+        def wait(timeout=None):
+            # Only the shutdown caller has this thread name.
+            from threading import current_thread
+            if current_thread().name=="test-shutdown-budget":
+                waiting.set()
+            return original_wait(timeout)
+        def join(timeout=None):
+            join_args.append(timeout)
+            return original_join(timeout)
+        self.b.script("disconnect",disconnect)
+        disconnector=Thread(target=run_disconnect)
+        def shutdown():
+            try:
+                self.com.shutdown(timeout=.4)
+            except Exception as exc:
+                errors.append(exc)
+        closer=Thread(target=shutdown,name="test-shutdown-budget")
+        disconnector.start()
+        try:
+            self.assertTrue(entered.wait(.8))
+            with patch.object(self.com._cv,"wait",side_effect=wait), patch.object(self.com._worker,"join",side_effect=join):
+                closer.start()
+                self.assertTrue(waiting.wait(.8))
+                # Hold the started management operation for a measurable part
+                # of shutdown's single budget, then let it finish normally.
+                Event().wait(.08)
+                resume.set()
+                closer.join(2)
+            self.assertFalse(closer.is_alive())
+        finally:
+            resume.set()
+            disconnector.join(3)
+            if closer.ident is not None:
+                closer.join(3)
+        self.assertEqual(errors,[])
+        self.assertEqual(len(join_args),1)
+        self.assertGreater(join_args[0],0)
+        self.assertLess(join_args[0],.36)
+        self.assertTrue(self.com._shutdown_complete)
+        self.assert_closed()
+
 if __name__=="__main__":
     unittest.main()

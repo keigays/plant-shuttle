@@ -115,12 +115,19 @@ class ArmManager:
             observation = self.interlock.latest_pose_evidence()
             if observation is None:
                 return False
-            try:
-                path = self.pollination.generate_path(target, observation.pose)
-                decision = self.controller.workspace.check_path(path, observation.pose)
-                return decision.status is PathStatus.ALLOWED and self.is_standby_confirmed()
-            except (TypeError, ValueError, OverflowError):
-                return False
+            snapshot = self.interlock.snapshot()
+        try:
+            path = self.pollination.generate_path(target, observation.pose)
+            decision = self.controller.workspace.check_path(path, observation.pose)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        with self.interlock.sync_lock:
+            return (decision.status is PathStatus.ALLOWED
+                    and snapshot == self.interlock.snapshot()
+                    and observation is self.interlock.latest_pose_evidence()
+                    and self.interlock.owner is MotionOwner.NONE
+                    and self.get_state() is ArmState.STANDBY
+                    and self.is_standby_confirmed())
 
     @staticmethod
     def _valid(target):

@@ -383,6 +383,85 @@ class ControllerIntegrationTests(unittest.TestCase):
                 self.assertEqual(len(self.submits()),3)
                 self.assertIsNone(self.i.grant_agv())
 
+    def test_CI10_stop_during_final_pose_predicate(self):
+        self.make()
+        t=self.grant()
+        self.scripted_command()
+        entered,resume=Event(),Event()
+        original=self.com.pose_matches
+        calls=[]
+        def matcher(a,b):
+            calls.append((a,b))
+            if len(calls)==2:
+                entered.set()
+                if not resume.wait(1): raise RuntimeError("test gate timeout")
+            return original(a,b)
+        self.com.pose_matches=matcher
+        results=[]
+        worker=Thread(target=lambda:results.append(self.c.move_to(self.segment(1),ticket=t)))
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(.4))
+            self.i.revoke("stop before controller completion")
+        finally:
+            resume.set()
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(results),1)
+        self.assertIs(results[0].outcome.status,MotionStatus.UNKNOWN)
+        self.assertTrue(results[0].acceptance_may_have_occurred)
+        self.assertFalse(self.c.is_standby_confirmed())
+
+    def test_CI03C_expiry_after_first_completed_preserves_prefix(self):
+        self.make()
+        t=self.grant()
+        self.scripted_command()
+        original_require=self.c._require
+        calls=[]
+        def require(ticket,operation,budget):
+            # The next segment's outer guard runs after the first result
+            # has already been published to the path's completed prefix.
+            if operation.value=="move" and len(self.submits())==2:
+                calls.append(operation)
+                # Completion and path-publication guards precede this one.
+                if len(calls)==3:
+                    self.clock.advance(100)
+            return original_require(ticket,operation,budget)
+        with patch.object(self.c,"_require",side_effect=require):
+            r=self.c.execute_path(MotionPath((self.segment(1),self.segment(2))),ticket=t)
+        self.assertFalse(r.completed)
+        self.assertEqual(len(r.results),1)
+        self.assertIs(r.results[0].outcome.status,MotionStatus.COMPLETED)
+        self.assertIsNotNone(self.i.fault_reason)
+
+    def test_CT15_CI04_revoke_before_send(self):
+        self.make()
+        t=self.grant()
+        issue=self.c.issuer.issue
+        def revoke_after_issue(*args,**kwargs):
+            authorization=issue(*args,**kwargs)
+            self.assertIsNotNone(authorization)
+            self.i.revoke("before send")
+            return authorization
+        with patch.object(self.c.issuer,"issue",side_effect=revoke_after_issue):
+            r=self.c.move_to(self.segment(1),ticket=t)
+        self.assertIs(r.outcome.status,MotionStatus.UNKNOWN)
+        self.assertFalse(r.acceptance_may_have_occurred)
+        self.assertEqual(len(self.submits()),1)
+
+    def test_CI08_controller_standby_publication_race(self):
+        self.make()
+        t=self.grant()
+        original=self.i.publish_arm_standby
+        def revoke_before_publish(*args,**kwargs):
+            self.i.revoke("before standby publication")
+            return original(*args,**kwargs)
+        with patch.object(self.i,"publish_arm_standby",side_effect=revoke_before_publish):
+            r=self.c.move_to_standby(ticket=t)
+        self.assertFalse(r.ok)
+        self.assertFalse(self.c.is_standby_confirmed())
+        self.assertIsNone(self.i.grant_agv())
+
 
 if __name__=="__main__":
     unittest.main()

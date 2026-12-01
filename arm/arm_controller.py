@@ -274,6 +274,7 @@ class ArmController:
                 self.communication.shutdown(timeout=self.policy.operation_timeout)
             except Exception as exc:
                 self._close_failed = True
+                self.communication.seal_failed_close()
                 return OperationResult(False, ArmState.FAULT, str(exc) or "authorized close failed")
             self._closed = True
             return OperationResult(True, ArmState.DISCONNECTED)

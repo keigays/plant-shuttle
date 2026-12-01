@@ -237,7 +237,7 @@ class ArmController:
                     raise CommunicationError("pose evidence stale",False)
                 return p.pose
         except Exception as exc:
-            if self._current(ticket,CommandKind.READ_POSE) or self.interlock.fault_reason is not None:
+            if not self._unavailable() and (self.interlock.current_ticket() == ticket or self.interlock.fault_reason is not None):
                 self._stop_failure(ticket,self._reason(exc))
             raise CommunicationError(self._reason(exc),False) from exc
         finally:
@@ -255,7 +255,7 @@ class ArmController:
             d = self._decision(path,p.pose)
             with self.interlock.sync_lock:
                 self._require(ticket,CommandKind.READ_POSE,budget)
-                if snap != self.interlock.snapshot() or self.clock() >= p.valid_until:
+                if snap != self.interlock.snapshot() or self.clock() >= p.valid_until or p is not self.interlock.latest_pose_evidence():
                     raise CommunicationError("diagnostic proof changed",False)
             if d.status is PathStatus.UNKNOWN:
                 self._stop_failure(ticket,d.reason)
@@ -304,7 +304,7 @@ class ArmController:
             decision = self._decision(MotionPath((segment,)),start.pose)
             with self.interlock.sync_lock:
                 self._require(ticket,CommandKind.MOVE,budget)
-                if snap != self.interlock.snapshot() or self.clock() >= start.valid_until:
+                if snap != self.interlock.snapshot() or self.clock() >= start.valid_until or start is not self.interlock.latest_pose_evidence():
                     decision = PathDecision(PathStatus.UNKNOWN,"geometry proof changed")
             if decision.status is not PathStatus.ALLOWED:
                 if decision.status is PathStatus.UNKNOWN:
@@ -346,6 +346,8 @@ class ArmController:
             return self._rejected("controller busy")
         try:
             if self._unavailable() or not self._current(ticket,CommandKind.MOVE):
+                if not self._unavailable() and type(ticket) is PermitTicket and self.interlock.current_ticket() == ticket and ticket.owner is MotionOwner.ARM:
+                    self._stop_failure(ticket,"current movement proof invalid")
                 return self._rejected("movement request refused")
             return self._move(segment,ticket,self._budget())
         finally:
@@ -362,6 +364,8 @@ class ArmController:
         results = []
         try:
             if self._unavailable() or not self._current(ticket,CommandKind.MOVE):
+                if not self._unavailable() and type(ticket) is PermitTicket and self.interlock.current_ticket() == ticket and ticket.owner is MotionOwner.ARM:
+                    self._stop_failure(ticket,"current path proof invalid")
                 return PathExecution(pre,count,(),False,"path request refused")
             budget = self._budget()
             start = self._pose(ticket,budget)
@@ -369,7 +373,7 @@ class ArmController:
             pre = self._decision(path,start.pose)
             with self.interlock.sync_lock:
                 self._require(ticket,CommandKind.MOVE,budget)
-                if snap != self.interlock.snapshot() or self.clock() >= start.valid_until:
+                if snap != self.interlock.snapshot() or self.clock() >= start.valid_until or start is not self.interlock.latest_pose_evidence():
                     pre = PathDecision(PathStatus.UNKNOWN,"preflight proof changed")
             if pre.status is not PathStatus.ALLOWED:
                 if pre.status is PathStatus.UNKNOWN:
@@ -407,6 +411,9 @@ class ArmController:
         try:
             if (self._unavailable() or type(ticket) is not PermitTicket or
                     ticket.kind is not OperationKind.INITIALIZE or not self._current(ticket,CommandKind.CONNECT)):
+                if (not self._unavailable() and type(ticket) is PermitTicket and ticket.kind is OperationKind.INITIALIZE and
+                        self.interlock.current_ticket() == ticket and ticket.owner is MotionOwner.ARM):
+                    return self._failed_operation(ticket,"current initialization proof invalid")
                 return OperationResult(False,ArmState.FAULT,"initialization request refused")
             if self.interlock.connected:
                 return OperationResult(False,ArmState.READY,"already connected")
@@ -435,7 +442,7 @@ class ArmController:
         already_there = self._match(segment.command_pose,p.pose)
         with self.interlock.sync_lock:
             self._require(ticket,CommandKind.MOVE,budget)
-            if snap != self.interlock.snapshot() or self.clock() >= p.valid_until:
+            if snap != self.interlock.snapshot() or self.clock() >= p.valid_until or p is not self.interlock.latest_pose_evidence():
                 raise CommunicationError("standby plan proof changed",False)
         if decision.status is not PathStatus.ALLOWED:
             return self._failed_operation(ticket,decision.reason)
@@ -460,6 +467,8 @@ class ArmController:
             return OperationResult(False,ArmState.BUSY,"controller busy")
         try:
             if self._unavailable() or not self._current(ticket,CommandKind.MOVE):
+                if not self._unavailable() and type(ticket) is PermitTicket and self.interlock.current_ticket() == ticket and ticket.owner is MotionOwner.ARM:
+                    return self._failed_operation(ticket,"current standby proof invalid")
                 return OperationResult(False,ArmState.FAULT,"standby request refused")
             return self._move_standby(ticket,self._budget())
         except Exception as exc:

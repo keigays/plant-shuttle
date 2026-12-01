@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 from enum import Enum
 import math
-from threading import RLock
+from threading import RLock, Event
+from time import monotonic
 from uuid import uuid4
 
 from arm.models import CommandToken, DeviceStatus, DeviceMotion, MotionSegment, Pose, PathDecision, PathStatus
@@ -273,6 +274,7 @@ class MotionInterlock:
         self._auth_checkers = {}
         self._workspace_policy = None
         self._listeners = []
+        self._stop_events = []
         self._release_listeners = []
         self._communication = None
         self._pose_latest = None
@@ -322,9 +324,19 @@ class MotionInterlock:
                     raise TypeError("release callback must be callable")
                 self._release_listeners.append(release_callback)
 
+    def subscribe_stop_event(self, event):
+        if not isinstance(event, Event):
+            raise TypeError("stop event required")
+        with self.sync_lock:
+            self._stop_events.append(event)
+            if self.fault_reason is not None or self._arm_closing:
+                event.set()
+
     def _revoke_locked(self, reason):
         if self.fault_reason is None:
             self.fault_reason = reason
+        for event in self._stop_events:
+            event.set()
         self.generation += 1
         self.owner, self._ticket = MotionOwner.NONE, None
         self._auth.clear()
@@ -720,10 +732,14 @@ class MotionInterlock:
         return True
 
     def publish_arm_standby(self, ticket, pose_evidence, status_evidence, *,
-                            valid_until, expected_snapshot):
+                            valid_until, expected_snapshot, real_deadline=None):
         """Atomically derive all four end proofs from actual adopted observations."""
         valid_until = _time(valid_until, "standby valid_until")
+        if real_deadline is not None:
+            real_deadline = _time(real_deadline, "standby real deadline")
         with self.sync_lock:
+            if real_deadline is not None and monotonic() >= real_deadline:
+                return False
             if not self._standby_inputs_locked(ticket, pose_evidence, status_evidence, expected_snapshot):
                 return False
             target = self._standby_target
@@ -737,6 +753,8 @@ class MotionInterlock:
         if pose_match is not True or status_match is not True:
             return False
         with self.sync_lock:
+            if real_deadline is not None and monotonic() >= real_deadline:
+                return False
             if not self._standby_inputs_locked(ticket, pose_evidence, status_evidence, expected_snapshot):
                 return False
             if predicate is not self._communication.pose_matches:
@@ -1216,6 +1234,8 @@ class MotionInterlock:
         with self.sync_lock:
             if self.fault_reason is None:
                 self.fault_reason = reason
+            for event in self._stop_events:
+                event.set()
             self.generation += 1
             self.owner, self._ticket = MotionOwner.NONE, None
             self._auth.clear(); self._auth_reserved.clear()

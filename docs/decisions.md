@@ -41,3 +41,6 @@ Codex報告：7e14ac5、重大2・重要2。明示券を要求へ固定、発行
 
 ## T05再レビュー対応（2026-12-01）
 Codex報告3d20532：3件解消、監視応答メタデータのみ残存。既存read_statusを維持し、統括連携専用read_status_evidenceを追加する案。通信workerの発行sequenceと統括採用sequenceを分離し、観測時刻を保持、監視ID/予約ID/券/epoch/sessionと期限を共有ロックで照合。採用のみ証拠revision更新。SM-26〜31追加。実装・実機値確定なし。
+
+## T05最終レビュー・承認
+Codex報告61de4f5：残存指摘解消。必要証拠期限の目的別対応と状態観測失敗時CommunicationErrorを具体化。ユーザーは設計PRマージ、T05実装・検証・PR作成を承認。実機方式・実機値は保留。

@@ -336,7 +336,8 @@ class ArmController:
             self._stop_failure(ticket,reason)
             if decision.status is not PathStatus.ALLOWED:
                 decision = PathDecision(PathStatus.UNKNOWN,reason)
-            status = MotionStatus.UNKNOWN if unknown or not submitted else MotionStatus.FAILED
+            status = (MotionStatus.UNKNOWN if decision.status is PathStatus.UNKNOWN or unknown or not submitted
+                      else MotionStatus.FAILED)
             return SegmentExecution(decision,MotionOutcome(status,reason),unknown)
 
     def move_to(self, segment, *, ticket):

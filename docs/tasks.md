@@ -119,3 +119,6 @@ ArmManagerの設計・実装・7試験と指定環境用 tests/run_t08_mock.ps1 
 
 ## 独立監査対応（2026-12-02）
 T06〜T08の監査報告を受け、IF-031/032/058、OP-013に沿った分類修正、固定姿勢判定、テスト改善、反復削減を専用ブランチで進める。詳細は t06_t08_independent_review_followup.md。実測と限定再レビュー待ち。T09無接続開発は別工程、実機接続・設定確定・マージは別承認。AGV境界・周期監視・実機帰還経路の残存課題を解消済みとしない。
+
+## 独立監査対応版の実測（2026-12-02）
+対象 `c75e703f05746e7b62cecce167d0513f23652508`。ユーザー提供PowerShellログで指定Windows Anaconda plant-shuttle Python 3.14.10、HEAD一致、13スイート各1回、全312件成功、失敗0、スキップ報告0、追加反復0、全ExitCode 0、スクリプト最終成功表示を確認。内訳：ArmManager10、Pollination8、ArmCommunication38、MotionInterlock37、SafetyManager44、Controller統合44、close21、Controller3、待機証拠15、models40、mock6、workspace28、T05回帰18。試験内時間の合計4.218秒（起動等を含まない）。修正版の限定独立レビューは未実施。AGV解除・周期監視・物理帰還経路等は未解決。実機接続・mainマージなし。文書のみの追記では同じコードの再実行不要。

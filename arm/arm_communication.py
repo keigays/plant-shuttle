@@ -418,7 +418,7 @@ class ArmCommunication:
                         self._stop_request = None
                     self._cv.notify_all()
 
-    def connect(self, *, ticket=None):
+    def connect(self, *, ticket=None, deadline=None):
         def perform(req):
             with self._cv:
                 self._check_locked(req)
@@ -439,9 +439,9 @@ class ArmCommunication:
             return True
         try:
             if self.interlock is None:
-                return self._request(perform, "connect")
+                return self._request(perform, "connect", deadline)
             from system.motion_interlock import CommandKind
-            return self._request(perform, "connect", ticket=ticket, operation=CommandKind.CONNECT)
+            return self._request(perform, "connect", deadline, ticket=ticket, operation=CommandKind.CONNECT)
         except CommunicationError as exc:
             with self._cv:
                 if self.interlock is None:
@@ -493,7 +493,7 @@ class ArmCommunication:
         from system.motion_interlock import CommandKind
         return self._request(perform, "pose", ticket=ticket, operation=CommandKind.READ_POSE)
 
-    def read_pose_evidence(self, *, ticket):
+    def read_pose_evidence(self, *, ticket, deadline=None):
         if self.interlock is None:
             raise CommunicationError("pose evidence requires integrated mode", False)
         from system.motion_interlock import CommandKind, PoseEvidence
@@ -511,7 +511,7 @@ class ArmCommunication:
             if not self.interlock.publish_pose_evidence(evidence, publisher=self):
                 raise CommunicationError("pose evidence rejected", True)
             return evidence
-        return self._request(perform, "pose_evidence", ticket=ticket, operation=CommandKind.READ_POSE)
+        return self._request(perform, "pose_evidence", deadline, ticket=ticket, operation=CommandKind.READ_POSE)
 
     def read_status(self, *, ticket=None):
         try:
@@ -525,7 +525,7 @@ class ArmCommunication:
                 connected = self._connected and not self._quarantined
             return DeviceStatus(connected, None, DeviceMotion.UNKNOWN, None)
 
-    def read_status_evidence(self, *, ticket, context):
+    def read_status_evidence(self, *, ticket, context, deadline=None):
         """Integrated-only monitor read; failure propagates and never fabricates a status."""
         if self.interlock is None:
             raise CommunicationError("status evidence requires integrated mode", False)
@@ -541,10 +541,10 @@ class ArmCommunication:
             if evidence is None:
                 raise CommunicationError("status evidence rejected", True)
             return evidence
-        return self._request(perform, "status_evidence", context.deadline, ticket=ticket,
+        return self._request(perform, "status_evidence", min(context.deadline, deadline) if deadline is not None else context.deadline, ticket=ticket,
                              operation=CommandKind.READ_STATUS, monitor_context=context)
 
-    def _submit(self, segment, *, ticket=None, authorization=None):
+    def _submit(self, segment, *, ticket=None, authorization=None, deadline=None):
         with self._cv:
             if self._command is not None or any(r.kind == "submit" for r in self._queue) or (
                     self._active is not None and self._active.kind == "submit"):
@@ -576,22 +576,22 @@ class ArmCommunication:
                     raise CommunicationError("command rejected or response unknown", accepted is not False)
             return token
         if self.interlock is None:
-            return self._request(perform, "submit")
+            return self._request(perform, "submit", deadline)
         from system.motion_interlock import CommandKind
         operation = CommandKind.MOVE if segment is not None else CommandKind.SETTING
-        return self._request(perform, "submit", ticket=ticket, operation=operation,
+        return self._request(perform, "submit", deadline, ticket=ticket, operation=operation,
                              segment=segment, authorization=authorization)
 
-    def send_move(self, segment, *, ticket=None, segment_authorization=None):
+    def send_move(self, segment, *, ticket=None, segment_authorization=None, deadline=None):
         if type(segment) is not MotionSegment:
             raise TypeError("segment must be MotionSegment")
-        return self._submit(segment, ticket=ticket, authorization=segment_authorization)
+        return self._submit(segment, ticket=ticket, authorization=segment_authorization, deadline=deadline)
 
-    def send_mock_setting(self, *, ticket=None):
+    def send_mock_setting(self, *, ticket=None, deadline=None):
         """Logical setting command only; no real speed values or wire command."""
-        return self._submit(None, ticket=ticket)
+        return self._submit(None, ticket=ticket, deadline=deadline)
 
-    def read_completion(self, token, *, ticket=None):
+    def read_completion(self, token, *, ticket=None, deadline=None):
         if self.interlock is not None:
             from system.motion_interlock import CommandKind, MotionOwner, PermitTicket
             # Reject a stale/wrong-owner caller before inspecting the command
@@ -652,9 +652,9 @@ class ArmCommunication:
             return MotionOutcome(MotionStatus.PENDING)
         try:
             if self.interlock is None:
-                return self._request(perform, "completion", cmd.deadline)
+                return self._request(perform, "completion", min(cmd.deadline, deadline) if deadline is not None else cmd.deadline)
             from system.motion_interlock import CommandKind
-            return self._request(perform, "completion", cmd.deadline, ticket=ticket,
+            return self._request(perform, "completion", min(cmd.deadline, deadline) if deadline is not None else cmd.deadline, ticket=ticket,
                                  operation=CommandKind.COMPLETION, command_token=token)
         except CommunicationError as exc:
             return MotionOutcome(MotionStatus.UNKNOWN, exc.reason)

@@ -288,6 +288,7 @@ class MotionInterlock:
         self._monitor_contexts = {}
         self._session_id = None
         self._agv_started = False
+        self._arm_closing = False
 
     @staticmethod
     def _positive(value, name):
@@ -603,6 +604,35 @@ class MotionInterlock:
             return InterlockSnapshot(self.owner, self.generation, self.environment_revision,
                                      self.policy_revision, self.fault_reason, len(self._reservations),
                                      len(self._accepted), len(self._unresolved), self._evidence_revision)
+
+    def begin_arm_close(self, *, ticket=None):
+        """Atomically fence future grants/commands if the expected owner still matches."""
+        with self.sync_lock:
+            if self._arm_closing or self.owner not in (MotionOwner.NONE, MotionOwner.ARM):
+                return False
+            if self.owner is MotionOwner.NONE:
+                if ticket is not None or self._ticket is not None:
+                    return False
+            elif (type(ticket) is not PermitTicket or ticket.owner is not MotionOwner.ARM or
+                  ticket != self._ticket or any(x.ticket.owner is MotionOwner.AGV for x in self._unresolved.values())):
+                return False
+            self._arm_closing = True
+            callbacks = self._revoke_locked("controller close")
+        self._notify_revocation(callbacks)
+        return True
+
+    def standby_confirmed(self):
+        with self.sync_lock:
+            now = self.clock()
+            if self.fault_reason is not None or self._unresolved or self._accepted or self._reservations:
+                return False
+            if self._communication is not None and (self._communication.release_blocked or self._communication.quarantined):
+                return False
+            ticket_id = self._ticket.ticket_id if self._ticket is not None else self._last_arm_ticket_id if hasattr(self, "_last_arm_ticket_id") else None
+            required = self.ARM_END_REQUIRED
+            if any(name not in self._evidence or self._evidence[name].valid_until <= now for name in required):
+                return False
+            return ticket_id is not None and all(self._evidence_ticket_ids.get(n) == ticket_id for n in required)
 
     def current_ticket(self):
         with self.sync_lock:

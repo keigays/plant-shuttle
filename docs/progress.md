@@ -50,3 +50,6 @@ Codexは83319abを静的レビュー。重大0・重要2・軽微1、結果型�
 
 ## T06設計レビュー合格（2026-12-01）
 Codex限定再レビュー対象1a286cb1a24674c01d8a92beccb08ce40d8b2354：R06-01〜04全解消、新規重大・重要0。軽微なshutdown即時拒否と有限待機の区別を追補。人は設計PR #7のDraft解除・マージ、専用実装ブランチ、モック実装・試験・記録・commit/push・実装PR作成を承認。ユーザーのPowerShellでfetch/fast-forward成功、Codex経由のFETCH_HEAD権限エラー原因は未特定。設計マージ前記録、実装・試験未実施。
+
+## T06-A引き継ぎ・実装（2026-12-01）
+設計PR #7はmainへマージ済み（94bf068e37ec5e7c7ed74e962924ecd3f88c3046）。Codex途中実装をa3063e7に保存。Codex報告ではこの途中状態の既存210件成功、Controller新規テスト未実施。利用制限により人の承認でChatGPTが実装・試験作成を引き継ぐ。T06-Aは観測に基づく待機証拠の原子的登録、期限/再使用/無効化、T06設定時の直接bool登録拒否を実装。tests/test_t06_standby_evidence.pyの15メソッド作成、実行未実施。Controller初期化・待機移動の本体連携、監視期限、shutdownは後工程。AGV開始後の新環境でのAGV_END_REQUIRED再確立はT08の統括連携設計が必要（現時点では安全側に解除拒否）。

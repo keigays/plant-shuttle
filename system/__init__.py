@@ -1,0 +1,1 @@
+"""Virtual system coordination contracts."""

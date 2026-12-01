@@ -5,6 +5,7 @@
 | v0.5設計資料 | T01レビュー完了 | 文書レビュー済み。Mermaid描画未検証 |
 | MD-01〜40 | 成功 | T02検証：40件成功、失敗0、スキップ0（下記記録） |
 | T04通信境界・モック | 成功 | AC-01〜38、MC-01〜05、MD-01〜40成功。ACは3回実行 |
+| T05仮想可動範囲・統括排他・安全管理 | 成功 | WS-01〜28、IL-01〜37、SM-01〜31、MD/AC/MC回帰。IL/SM競合スイート各3回反復 |
 | 実機通信・実機検証 | 未実行 | T04範囲外。実機バックエンド未実装 |
 記録時は日付、ブランチ・コミット、対象テストID、環境、コマンド、成功/失敗/スキップ件数、失敗理由、実機有無を追記する。未実行を成功扱いしない。公開リポジトリなので個人情報やPC固有パス・秘密を記録しない。
 T01初回レビュー（Codex報告）：要求消失なし、重大1・重要2・軽微1。Mermaid目視のみ、描画未検証。修正案追補後のCodex再レビュー実施（対象3d6da64）：T02開始可能。Mermaid目視のみ、レンダラー未検証。IT-13〜20未実行。
@@ -32,3 +33,78 @@ T05初回設計レビュー（Codex報告、7e14ac5）：重大2・重要2。修
 T05再レビュー（Codex報告、3d20532）：3件解消、監視API残存1件。StatusEvidence契約追補、SM-26〜31追加。新規96仕様、既存回帰83。限定差分レビュー・実装・テスト実行は未実施。
 
 T05最終限定レビュー（Codex報告61de4f5）：残存指摘解消、実装開始可。軽微2件を既存テスト条件へ追加。実装・テスト実行は未実施。
+
+## T05実装・検証（2026-12-01）
+対象：feature/t05-workspace-safety、ベース0ea5ff3e306c85948ccbb235d049a682b3c2f248。Anaconda plant-shuttle、Python 3.14.10（sys.executableを確認）。各ファイルを個別に実行：
+実行ファイルは指定環境の `python.exe` を絶対指定した。公開記録からは個人PC固有のパスを省略。
+- `python -m unittest discover -s tests -p test_arm_models.py -v`：40成功、0失敗、0スキップ（MD-01〜40）
+- `python -m unittest discover -s tests -p test_arm_communication.py -v`：38成功、0失敗、0スキップ（AC-01〜38）
+- `python -m unittest discover -s tests -p test_mock_communication.py -v`：5成功、0失敗、0スキップ（MC-01〜05）
+- `python -m unittest discover -s tests -p test_workspace.py -v`：28成功、0失敗、0スキップ（WS-01〜28）
+- `python -m unittest discover -s tests -p test_motion_interlock.py -v`：37成功、0失敗、0スキップ（IL-01〜37）
+- `python -m unittest discover -s tests -p test_safety_manager.py -v`：35成功、0失敗、0スキップ（SM-01〜31と追加統合4件）
+仕様IDは179項目（T05新規96、回帰83）。一回の最終6スイート実行は183テストメソッド成功。T05競合スイートIL37件・SM35件をそれぞれ追加で3回反復し、各回成功。有限Event/Barrier待ち・joinを使用。競合反復を含む追加実行は216メソッド成功。IT-09は排他grant競合、IT-13/14は統括連携worker前後の失効、IT-15/16/17はAC-24/25/28およびIL-20、IT-18はSM-15で論理モック境界を確認。実機接続・操作、AGV通信、物理停止保証、T06/T08統合は未検証。
+
+## T05独立静的レビュー（2026-12-01）
+対象5ca85a018b6675671489c52dec9de338abdba4c4。重大4・重要5、テスト網羅性不足。詳細 docs/t05_implementation_review.md。183件および反復216件成功はCodex過去実測。今回は静的照合のみ、再現試験・再実行・実機操作なし。全仕様条件の検証完了は保留。
+
+## T05 修正後検証（Codex報告、2026-12-01）
+対象：実装修正c7a1e7b、記録3bc445e、対応表b53389e。Anaconda plant-shuttle、Python 3.14.10、sys.executable指定環境確認。個別unittest実行、90秒上限。R05-04期限切れ受付の再現試験は修正途中に1失敗、検証順修正後成功。他の再現試験の修正前実測なし。
+| 試験群 | 成功 | 失敗 | スキップ | ファイル |
+|---|---:|---:|---:|---|
+| WS | 28 | 0 | 0 | test_workspace.py |
+| IL | 37 | 0 | 0 | test_motion_interlock.py |
+| SM | 37 | 0 | 0 | test_safety_manager.py |
+| MD | 40 | 0 | 0 | test_arm_models.py |
+| AC | 38 | 0 | 0 | test_arm_communication.py |
+| MC | 5 | 0 | 0 | test_mock_communication.py |
+| R05追加 | 11 | 0 | 0 | test_t05_review_regressions.py |
+| 最終一巡 | 195 | 0 | 0 | 上記7ファイル |
+AC/IL/SMを追加各3回、333成功。合計528成功（最終一巡と追加反復）。IT-09/13〜18はCodexによる論理モック検証報告、実機・実AGV・物理停止・T06/T08統合未検証。通常push成功、作業ツリーcleanとの報告。
+独立再レビューb53389e：R05-09解消、R05-01〜08一部解消、詳細 docs/t05_implementation_rereview.md。今回は静的レビューのみ、再実行なし。対応表302行の存在は確認したが文字化けと検証不足により条件網羅未認定。破損追記は直前正常版と共有報告から再記録（原文完全復元ではない）。
+
+## T05 残存指摘修正後の最終実測（2026-12-01）
+環境：Anaconda `plant-shuttle`、Python 3.14.10、指定環境の `sys.executable` と一致を確認。各ファイル個別実行、各実行上限90秒。
+
+| 対象 | 成功 | 失敗 | スキップ |
+|---|---:|---:|---:|
+| WS | 28 | 0 | 0 |
+| IL | 37 | 0 | 0 |
+| SM | 37 | 0 | 0 |
+| MD | 40 | 0 | 0 |
+| AC | 38 | 0 | 0 |
+| MC | 5 | 0 | 0 |
+| R05回帰 | 17 | 0 | 0 |
+| 最終個別実行 | 203 | 0 | 0 |
+
+AC 38、IL 37、SM 37をそれぞれ3回追加実行し、114+111+111=336件すべて成功。通常競合試験はEvent同期と有限wait/joinを使用。修正前に今回の新規回帰テストを実測しておらず、修正前の失敗件数はなし。実装途中の一時的なAC 36件エラーは旧MockPermit分岐で証拠期限変数が未初期化だったためで、分岐を修正後に個別・反復試験を再実施して全件成功。R05-01/02/03/05/07/08の追加回帰はbackend操作ログ、owner、証拠、期限、予約状態まで確認。195 ID対応表を再作成し、仕様テストとmock統合・実機未実施を区別した。
+
+IT-09は排他台帳テスト、IT-13〜18はAC/IL/SMの通信モック統合条件で確認。実AGV、実機通信、物理停止、T06/T08の実システム接続は未検証。以前の183件、195件、528件成功記録は履歴として保持し、今回の203件・追加336件とは別集計。
+
+T05最終差分レビュー（d6424b5）：静的照合、再実行なし。Codex報告203成功＋追加336成功を保持。F05-01〜03の追加検証未実施、T05完了保留。
+
+## T05 F05-01〜03限定修正後の最終検証（2026-12-01）
+環境：Anaconda plant-shuttle / Python 3.14.10。指定 `python.exe` と `sys.executable` の一致を確認。テスト呼出しごとに90秒の実時間上限を設定。テスト対象はtests/内の指定モックテストのみで、実機接続・既存技術検証スクリプト実行なし。
+
+| 個別スイート | 成功 | 失敗 | スキップ |
+|---|---:|---:|---:|
+| MD / test_arm_models.py | 40 | 0 | 0 |
+| AC / test_arm_communication.py | 38 | 0 | 0 |
+| MC / test_mock_communication.py | 5 | 0 | 0 |
+| WS / test_workspace.py | 28 | 0 | 0 |
+| IL / test_motion_interlock.py | 37 | 0 | 0 |
+| SM / test_safety_manager.py | 44 | 0 | 0 |
+| R05 / test_t05_review_regressions.py | 18 | 0 | 0 |
+| 合計 | 210 | 0 | 0 |
+
+修正前の再現試験はSafetyManagerスイート42件中38成功・4失敗。4失敗のうち3件は実装不具合（未解消MOVE中の正常監視失効、現券証拠期限切れでread_completionが失効しない、結果公開前status証拠採用）。残る1件は期限到達時にworkerが例外を返す既存契約に対し、追加テストが正常値返却を誤って期待したテスト条件の誤りで、期待値を修正した。修正後はSafetyManager 44件が全成功。
+
+F05-01はSTANDBYとPOLLINATIONの各2区間を実ArmCommunication/MotionInterlock/SafetyManager/WorkspaceChecker/MockCommunicationで実行。各区間で新しい停止姿勢、承認、send_move、MOVING監視、完了、新姿勢、次区間、待機位置の終了証拠、releaseを確認。未解消MOVEのないMOVING、fault/UNKNOWN/期限切れは拒否。
+F05-02は現券証拠期限切れ・未解消MOVE中にread_completionを呼び、券失効・異常ラッチ・stopバックエンド優先実行、completion backendへ到達しないことを検証。旧券で現ownerを失効させない既存回帰も成功。
+F05-03はEvent同期で発行とworker結果公開を分離し、未公開採用、発行後取消、context期限後、異常失効後の遅延結果を拒否することを確認。遅延結果は最新status/faultを上書きしない。
+
+AC 38、IL 37、SM 44を各3回追加反復し、114+111+132=357成功。F05-03競合テスト3件を各3回追加実行し9成功。追加反復は合計366成功・0失敗・0スキップ。有限Event待ち、join、subprocess 90秒上限を使用。旧183/195/528件および前回203+336件は履歴として保持し、今回210件+366件と混合しない。
+
+対応表にF05-01〜03の条件・テスト・実測結果を追記。5管理資料のUTF-8再読込と日本語確認済み。旧対応表の文字化け原因は不明のまま記録。IT-09/13〜18は従来どおりモック・台帳テストの範囲のみ。実AGV通信、実機、物理停止、T06/T08実システム統合は未検証。PR #6は未マージ。
+
+T05独立最終限定レビュー（c924929）：修正差分と関連テストの静的照合によりF05-01〜03解消。Codex実測210成功＋追加366成功（576成功）を確認。今回再試験なし。正常2区間統合の終了証拠は仮想注入。実機・実AGV・物理停止・T06/T08接続は未検証。詳細 docs/t05_final_review.md。

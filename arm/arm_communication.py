@@ -135,6 +135,9 @@ class ArmCommunication:
                            if deadline is not None else self.clock()+self.deadlines.communication,
                            fn, Future(), kind)
             self._check_locked(req)
+            if kind == "submit" and (self._command is not None or any(r.kind == "submit" for r in self._queue) or
+                    (self._active is not None and self._active.kind == "submit")):
+                raise CommunicationError("previous command unresolved", False)
             self._queue.append(req)
             self._cv.notify_all()
         return self._wait(req)
@@ -249,6 +252,11 @@ class ArmCommunication:
         start = self.clock()
         obs = self.backend.observe(session, req.deadline)
         self._check(req)
+        if (type(obs) is Observation and obs.session_id == session
+                and self._timestamp(obs.observed_at, max(start, lower) if lower is not None else start, req.deadline)
+                and type(obs.status) is DeviceStatus and not obs.status.connected):
+            with self._cv:
+                self._connected = False
         if (type(obs) is not Observation or obs.session_id != session
             or not self._timestamp(obs.observed_at, max(start, lower) if lower is not None else start, req.deadline)
             or type(obs.status) is not DeviceStatus or not obs.status.connected):
@@ -399,7 +407,7 @@ class ArmCommunication:
         except FutureTimeout:
             with self._cv:
                 if self._stop_result is None:
-                    self._quarantined = self._active is not None
+                    self._quarantined = self._quarantined or self._active is not None
                     send = StopSendStatus.UNKNOWN if self._active is req else StopSendStatus.NOT_ATTEMPTED
                     self._stop_result = StopOutcome(True,send,StopConfirmation.UNKNOWN,"stop deadline expired")
                 if not req.future.done():
@@ -422,7 +430,7 @@ class ArmCommunication:
             def perform(req):
                 self.backend.disconnect(req.deadline)
                 with self._cv:
-                    if self.clock() >= req.deadline:
+                    if self.clock() >= req.deadline or self._quarantined or req.future.done():
                         raise CommunicationError("disconnect deadline expired", True)
                     self._connected = False
                 return None
@@ -436,7 +444,10 @@ class ArmCommunication:
         except FutureTimeout:
             with self._cv:
                 self._quarantined = True
-            raise CommunicationError("disconnect deadline expired",True)
+                error = CommunicationError("disconnect deadline expired", True)
+                if not req.future.done():
+                    req.future.set_exception(error)
+            raise error
 
     def close_worker(self, timeout=2.0):
         """Test teardown only; never a device stop or recovery operation."""

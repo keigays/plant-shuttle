@@ -32,5 +32,19 @@
 | MD-28 | COMPLETEDで接触可能性Falseまたは退避未確認 | ValueError |
 | MD-29 | 接触可能性True・UNKNOWN・退避未確認・理由あり | 正常 |
 | MD-30 | モデルimport時にpydobot/serial/既存スクリプトを読み込まない | 副作用なし |
+| MD-31 | DeviceStatus接続済み：既知/不明の正常値、各フィールドの型違反 | 正常またはTypeError |
+| MD-32 | StopOutcomeの要求bool・送信Enum・確認Enum・reason型の違反 | TypeError |
+| MD-33 | requestedの2値×送信4値×確認3値、reason空/空白/非空 | 全組合せを設計の許容・理由必須条件と照合 |
+| MD-34 | PollinationMotionOutcomeの4状態×C/R各2値 | PENDING全拒否、COMPLETEDは両Trueのみ、FAILED/UNKNOWNは全組合せ許容（理由必須） |
+| MD-35 | PollinationMotionOutcomeのbool/Enum/reason型違反、FAILED/UNKNOWN理由なし | TypeError/ValueError |
+| MD-36 | OperationResultの全ArmState×ok両値、失敗理由必須、状態/reason型違反 | モデルはAPI固有の状態制約を課さない。型・理由のみ検証 |
+| MD-37 | 全データ型のEnum・ネスト型・reason・識別子等の型違反 | TypeError。暗黙変換なし |
+| MD-38 | BatchResultの各状態・結果・待機確認・理由の境界（空/重複/順序含む） | 詳細設計の不変条件に一致 |
+| MD-39 | 全frozenデータ型の再代入とtuple保持 | FrozenInstanceError、順序維持 |
+| MD-40 | CommandTokenの正常値（ID=0含む）、空白session_id、型違反 | 正常または規定例外 |
+
+### 後工程テスト（T02のモデル実装には含めない）
+IT-13〜20を通信・安全・統括の詳細テストへ引き継ぐ。IT-19はStopOutcomeからOperationResultへの全許容組合せの変換と異常ラッチ、IT-20は花別終端分類表の全許容組合せと未着手・幾何学的拒否、異常な内部結果の扱い。APIごとのOperationResult成功状態も後工程で検証する。MD-01〜40はテストIDであり実際のテストメソッド数とは区別する。
+
 ## 実行手順
 指定のplant-shuttle環境のpython.exeを使用しsys.executableを確認する。プロジェクトルートで `python -m unittest discover -s tests -p test_arm_models.py -v`（pythonは指定exeに置換）。他ディレクトリを収集しない。実行結果・件数・失敗理由をdocs/test_results.mdに記録。モデル以外の実機検証は対象外。ArmManagerの入力検証や排他、通信タイムアウト等は後工程のテストで検証する。

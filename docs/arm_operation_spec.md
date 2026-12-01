@@ -284,3 +284,6 @@ stop_timeout_s: null
 
 ## T05詳細設計案
 workspace_design.md と safety_manager_design.md を参照。仮想直線・閉AABB判定はモック専用で、実機の全リンク・工具の衝突検証とは異なる。統括の明示券・新鮮な証拠・経路再判定を連携する。未確定実機数値は従来どおりTBD。
+
+## T06詳細設計案
+arm_controller_design.md と arm_controller_test_spec.md を参照。初期化と待機移動を区別し、全経路事前判定・各区間再承認・監視・完了・停止姿勢再取得、観測に基づく待機証拠をモックで検証する。統括の券発行/解除責務は変更しない。未確定実機値・ホーム手順はTBD。実機接続禁止。

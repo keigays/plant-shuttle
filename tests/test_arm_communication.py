@@ -199,14 +199,30 @@ class CommunicationTests(unittest.TestCase):
 
     def test_ac20(self):
         c,b,p,k=self.make()
+        entered,release=Event(),Event()
         def late(*args):
-            k.advance(1)
+            entered.set()
+            if not release.wait(2):
+                raise RuntimeError("test timeout")
             return True
         b.script("submit",late)
-        with self.assertRaises(CommunicationError):
-            c.send_move(SEG)
-        self.assertTrue(c.fault_latched)
-        self.assertFalse(c.connect())
+        thread,result=self.background(lambda:c.send_move(SEG))
+        try:
+            self.assertTrue(entered.wait(1))
+            self.join(thread)
+            self.assertIsInstance(result[0],CommunicationError)
+            error=c.last_error()
+            self.assertIsNotNone(error)
+            release.set()
+            with c._cv:
+                self.assertTrue(c._cv.wait_for(lambda:c._active is None,timeout=1))
+            self.assertTrue(c.fault_latched)
+            self.assertTrue(c.both_blocked)
+            self.assertEqual(c.last_error().reason,error.reason)
+            self.assertIsNotNone(c._command)
+            self.assertEqual(len(self.operations(b,"submit")),1)
+        finally:
+            release.set()
 
     def test_ac21(self):
         c,b,p,k=self.make()

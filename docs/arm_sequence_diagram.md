@@ -132,7 +132,7 @@ sequenceDiagram
  C->>W: 最新姿勢から区間の経路確認
  W-->>C: 判定
  alt 許可済み・経路許可
-  C->>D: send_move(segment)
+  C->>D: send_move(segment) / IF-057世代再検証・受付
   D->>R: 検証済み移動命令
   R-->>D: 受付応答
   D-->>C: CommandToken
@@ -197,7 +197,8 @@ sequenceDiagram
  F->>D: request_stop()
  D->>R: 検証済み停止命令（通信可能時）
  D-->>F: 命令送信結果と停止確認または確認不能
- F-->>M: 停止結果
+ F-->>M: StopOutcome
+ M->>M: IF-059に従いOperationResultと状態へ変換
  M-->>S: 異常通知、部分結果（バッチ中の場合）
  S->>S: AGV移動禁止、受粉禁止
  S-->>H: 実機安全確認を要求
@@ -296,3 +297,25 @@ sequenceDiagram
 
 ## v0.5 共通注記
 IF-051〜056を全図に適用する。統括がARM許可を保持している間はAGV許可を付与しない。正常帰還確認後のみARM許可を解除してAGV許可へ切替可能。異常時は双方禁止を維持し人の復旧許可を待つ。接続・通信・移動・停止の待機は有限期限を持つ。期限値・実機停止手段・監視方式はTBD。SEQ-03の入力拒否ではBUSYへ遷移しない。
+
+## SEQ-10 許可失効と指令受付（T01追補）
+```mermaid
+sequenceDiagram
+ participant S as 統括・許可管理
+ participant D as 単一通信実行者
+ participant F as 安全管理
+ D->>S: 世代付き予約の受付を要求
+ alt 失効が受付より先
+  S-->>D: 拒否・送信なし
+ else 有効な受付が先
+  S-->>D: 送信中記録を登録
+  Note over D: 物理送信の前後で失効し得る
+  S->>S: 失効・世代更新・双方禁止
+  S->>F: 停止要求ラッチ
+  Note over D,F: 進行中通信は有限期限で終結・未解消なら異常
+  F->>D: 停止処理を最優先
+  D-->>F: StopOutcome
+  Note over S,F: 遅延通常送信なしと物理停止を確認できなければFAULT
+ end
+```
+通常経路はSEQ-04。失効と受付の線形化点、書込み前取消しの扱い、停止確認条件はIF-057/059を正とする。図は物理停止保証ではない。

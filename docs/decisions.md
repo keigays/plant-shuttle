@@ -75,3 +75,5 @@ Codex限定再レビュー1a286cb：4件解消、新規重大・重要0。shutdo
 
 ## T06-B終了処理実装判断
 人はA実測記録、B実装・試験作成・commitを承認。close許可時にAGVの全台帳を確認し、拒否は副作用なし。未接続かつ接続試行/命令履歴/未解消なしだけ停止を省略する。接続時は既存停止結果を共有し、切断のモック応答Trueを明示確認、全台帳空/隔離なし/切断済みでshutdown。既に開始済みの終了処理待ちとjoinに一つの実時間期限を使う。許可後失敗は不可逆に禁止、遅延切断結果で成功にしない。通常終了の禁止理由は既存fault_reasonフィールドを再利用（故障とは同義でない）。T05 legacy試験経路維持。Controller本体・期限連携・全CT/CI・実機は未検証。
+
+T06-B初回実測の修正判断：MockCommunication.disconnect正常戻り値をTrueにし、CommunicationBackend.disconnectの型契約をboolに変更。ArmCommunication.disconnect公開戻り値Noneは維持。正常経路の契約不一致を直し、T06の明示確認条件を緩和しない。B19/MC06に欠落応答と正常応答のテスト追加。既存試験条件削除なし。修正後の合格未確認。

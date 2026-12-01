@@ -143,7 +143,7 @@ ArmController ..> MotionOutcome
 - MotionPath: 開始姿勢からの移動区間の順序付き集合。MotionSegment は指令姿勢、速度、段階（TRANSFER, APPROACH, POLLEN_CONTACT, STROKE, RETREAT, STANDBY）を持つ。移動モードは設定に従う（TBD）。POLLEN_CONTACT と STROKE は複数区間を許容。一連の完了を1回と数える。
 - PathStatus: ALLOWED, UNREACHABLE, UNSAFE, UNKNOWN。UNKNOWN は許可しない。状態・通信異常ならバッチ中断、安全な幾何学的拒否ならスキップ。
 - MotionStatus: PENDING, COMPLETED, FAILED, UNKNOWN。命令受付と動作完了を区別する。CommandToken と DeviceStatus の論理型は arm_models_design.md に定義する。実APIとの対応は通信詳細設計で検証する。
-- Pollination.execute の MotionOutcome は全区間の結果に加え、接触予定区間が開始された可能性と退避完了の情報を保持する設計とする（詳細型は arm_models_design.md）。
+- Pollination.execute の PollinationMotionOutcome は全区間の結果に加え、接触予定区間が開始された可能性と退避完了の情報を保持する設計とする（詳細型は arm_models_design.md）。
 - 安全管理は停止の窓口を一本化し、アーム制御からも利用する。通信の所有者は ArmCommunication のみ。並行監視の実装は TBD。統括の排他許可機構を注入する案はIF-051を参照。
 - ブラシ補正は従来どおり Pollination に集約。待機座標は補正済みの機器指令姿勢として設定する。二重補正禁止。
 - クラスの関連矢印は利用関係であり実行順序ではない。内部メソッド名・型は設計案、公開型は外部仕様書を正とする。
@@ -158,3 +158,5 @@ ArmController ..> MotionOutcome
 ## v0.5 内部型の補足
 - StopOutcomeは停止要求・送信結果・物理停止確認を区別する。MotionOutcomeは区間結果。Pollination.executeは全経路の結果として PollinationMotionOutcome を返す（図の戻り型もこの型を正とする）。
 - 公開型は外部仕様書、内部型のフィールド・不変条件は arm_models_design.md を正とする。実機APIへの対応はTBD。
+
+T01追補：ArmManagerが花別終端結果・StopOutcomeからOperationResultへの変換を担当する。変換表は arm_models_design.md。ArmCommunicationの通常指令受付はIF-057の世代検証・単一通信実行者を経由する。許可管理クラスの具体的APIはT03/T05で設計する。

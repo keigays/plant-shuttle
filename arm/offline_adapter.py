@@ -227,7 +227,7 @@ class OfflineAdapter:
             self._time(deadline)
             if type(written) is not int or written != len(data):
                 raise ValueError("partial or uncertain write")
-            previous = start
+            previous = self.clock()
             # Every fragment must advance the parser. Bound work even if a
             # defective scripted transport returns empty fragments.
             for _ in range(size + 7):

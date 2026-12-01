@@ -119,7 +119,8 @@ class ArmManager:
         try:
             path = self.pollination.generate_path(target, observation.pose)
             decision = self.controller.workspace.check_path(path, observation.pose)
-        except (TypeError, ValueError, OverflowError):
+        except Exception:
+            # A diagnostic cannot establish reachability if the predicate fails.
             return False
         with self.interlock.sync_lock:
             return (decision.status is PathStatus.ALLOWED

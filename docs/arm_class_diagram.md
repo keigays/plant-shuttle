@@ -166,3 +166,5 @@ WorkspaceCheckerの判定契約は workspace_design.md、SafetyManagerと統括�
 
 ## T06内部詳細設計案
 arm_controller_design.md を参照。公開ArmManager APIは変更せず、内部Controllerは明示ticketを受け、move_toの詳細戻り型SegmentExecutionとexecute_pathのPathExecutionを提案（受理可能性・幾何拒否・部分結果を保持）。既存通信/監視/排他を再利用。T06設計レビュー後に内部型・境界追補を確定する。
+
+T06レビュー追補：内部Controller.close(*,ticket=None)で期待所有権を明示し、MotionInterlock.begin_arm_closeとArmCommunication.shutdownを利用する提案。ArmManager公開close()は維持。PathExecutionはpreflight/requested_count/results/completed/reasonを持つ。詳細はarm_controller_design.md。

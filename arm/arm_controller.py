@@ -191,6 +191,9 @@ class ArmController:
         p = self._pose(ticket, budget)
         if not self.safety.monitor(ticket=ticket, **self._io(budget)):
             raise CommunicationError("safety monitor failed after stopped pose", False)
+        remaining = min(budget.logical-self.clock(),budget.real-monotonic())
+        if remaining <= 0 or not self.communication.wait_until_idle(remaining):
+            raise CommunicationError("observation worker not idle before deadline",False)
         q = self.interlock.latest_status_evidence()
         if (q is None or q.status.motion is not DeviceMotion.STOPPED or
                 q.status.fault is not False or q.status.pose is None):

@@ -246,6 +246,28 @@ class ArmController:
         finally:
             self._gate.release()
 
+    def check_skip_safe(self, pose, *, ticket):
+        """Mock-only stationary proof before skipping a flower without movement."""
+        if not self._gate.acquire(False):
+            return False
+        try:
+            if self._unavailable() or not self._current(ticket, CommandKind.MOVE):
+                return False
+            budget = self._budget()
+            p, q, snap = self._stopped_observations(ticket, budget, pose)
+            stationary = MotionSegment(p.pose, self.policy.standby_speed, MotionPhase.TRANSFER)
+            decision = self._decision(MotionPath((stationary,)), p.pose)
+            with self.interlock.sync_lock:
+                self._require(ticket, CommandKind.MOVE, budget)
+                return (decision.status is PathStatus.ALLOWED and snap == self.interlock.snapshot()
+                        and p is self.interlock.latest_pose_evidence()
+                        and q is self.interlock.latest_status_evidence()
+                        and self.clock() < min(p.valid_until, q.valid_until))
+        except Exception:
+            return False
+        finally:
+            self._gate.release()
+
     def check_path(self, path, *, ticket):
         if not self._gate.acquire(False):
             return PathDecision(PathStatus.UNKNOWN,"controller busy")

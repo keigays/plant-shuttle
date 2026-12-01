@@ -173,3 +173,9 @@ T06はPR #8でmain反映済み。設計PR #9を承認範囲内でマージ。`ar
 
 ## T08 モック再実測・完了判定（2026-12-02）
 実測対象 `9a7a572e6e32fbd959677019050a53ce0fa7e827`。Windowsの指定Anaconda plant-shuttle / Python 3.14.10で `tests/run_t08_mock.ps1` を実行。全回帰13スイート309件、7スイート各3回の追加反復597件、計906件成功。全34実行がOK・ExitCode 0。経路生成失敗時の当該花ABORTED_BEFORE_CONTACT、後続NOT_EXECUTED、追加送信なし、AGV許可拒否を検査する新規試験を含む。初回902件とは別記録。自己レビューでモック実装の完了・マージ可と判定。独立レビュー・実機検証は未実施。AGV移動後の新環境で待機証拠を再取得する方法は未確定。
+
+## 独立監査対応版（2026-12-02、未実測）
+対象は fix/t06-t08-review の最終コミット（実行時HEADを記録）。指定Windows Anaconda plant-shuttle / Python 3.14.10で tests/run_t08_mock.ps1 を使用し、既知の無接続13スイートを各1回実行予定。追加反復0回。新規3メソッドの静的計数では計312件予定。合格・失敗・スキップは未確認。旧906件の結果を現修正版の合格に流用しない。実機・実AGVは未検証。
+
+## 独立監査対応版の実測（2026-12-02）
+対象 `c75e703f05746e7b62cecce167d0513f23652508`。ユーザー提供PowerShellログで指定Windows Anaconda plant-shuttle Python 3.14.10、HEAD一致、13スイート各1回、全312件成功、失敗0、スキップ報告0、追加反復0、全ExitCode 0、スクリプト最終成功表示を確認。内訳：ArmManager10、Pollination8、ArmCommunication38、MotionInterlock37、SafetyManager44、Controller統合44、close21、Controller3、待機証拠15、models40、mock6、workspace28、T05回帰18。試験内時間の合計4.218秒（起動等を含まない）。修正版の限定独立レビューは未実施。AGV解除・周期監視・物理帰還経路等は未解決。実機接続・mainマージなし。文書のみの追記では同じコードの再実行不要。

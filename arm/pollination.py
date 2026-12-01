@@ -51,6 +51,10 @@ class PollinationPreparationError(ValueError):
     """No movement for the current flower has been submitted."""
 
 
+class FlowerGeometryRejected(PollinationPreparationError):
+    """Flower-specific pre-movement refusal, safe to skip only after proof."""
+
+
 class Pollination:
     def __init__(self, controller: ArmController, policy: MockPollinationPolicy):
         if type(controller) is not ArmController or type(policy) is not MockPollinationPolicy:
@@ -66,8 +70,13 @@ class Pollination:
         d = p.offset
         z = flower.z + p.contact_z_offset
         above = z + p.approach_clearance
-        if current_pose.r != p.rotation_deg or p.transfer_z < max(current_pose.z + d.z, above):
-            raise ValueError("fixed orientation or transfer clearance unavailable")
+        orientation_target = Pose(current_pose.x, current_pose.y, current_pose.z, p.rotation_deg)
+        if self.controller.communication.pose_matches(orientation_target, current_pose) is not True:
+            raise ValueError("fixed orientation unavailable")
+        if p.transfer_z < current_pose.z + d.z:
+            raise ValueError("current pose above transfer clearance")
+        if p.transfer_z < above:
+            raise FlowerGeometryRejected("flower above transfer clearance")
         angle = radians(p.start_angle_deg)
         segments = []
 
@@ -96,13 +105,23 @@ class Pollination:
                 ticket != self.controller.interlock.current_ticket()):
             raise PollinationPreparationError("current pollination ticket required")
         try:
-            path = self.generate_path(target, self.controller.get_pose(ticket=ticket))
+            start = self.controller.get_pose(ticket=ticket)
+            path = self.generate_path(target, start)
+        except FlowerGeometryRejected as exc:
+            if not self.controller.check_skip_safe(start, ticket=ticket):
+                raise PollinationPreparationError("safe continuation not established") from exc
+            raise
         except Exception as exc:
             raise PollinationPreparationError(str(exc) or "pollination preparation failed") from exc
         result = self.controller.execute_path(path, ticket=ticket)
         contact = any(segment.phase in (MotionPhase.POLLEN_CONTACT, MotionPhase.STROKE)
                       and step.acceptance_may_have_occurred
                       for segment, step in zip(path.segments, result.results))
+        decision = result.results[-1].decision if result.results else result.preflight
+        if (not result.completed and decision.status in (PathStatus.UNREACHABLE, PathStatus.UNSAFE)
+                and not any(step.acceptance_may_have_occurred for step in result.results)
+                and not self.controller.check_skip_safe(start, ticket=ticket)):
+            raise PollinationPreparationError("safe continuation not established")
         if result.completed:
             status = MotionStatus.COMPLETED
         elif contact or result.preflight.status is PathStatus.UNKNOWN or (

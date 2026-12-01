@@ -468,6 +468,8 @@ class MotionInterlock:
                 return None
             if self._standby_target is not None:
                 self._invalidate_arm_standby_locked()
+                self._pose_latest = None
+                self._status_latest = None
             self.generation += 1
             ticket = PermitTicket(MotionOwner.ARM, self.generation, kind,
                                   self.environment_revision, self.issuer_id, uuid4().hex)

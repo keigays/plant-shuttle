@@ -125,3 +125,6 @@ Codexの途中実装a3063e7相当では指定Python 3.14.10で既存210件成功
 
 ## T06-B試験準備（未実施）
 tests/test_t06_close.py B01〜18作成。CT-31/32/33/37/38・CI-09関連の実モックworker/Interlock境界を検証予定。指定環境でB18、A15、既存210件を個別実行。実行結果・独立レビュー・実機検証なし。全CT/CI完了ではない。
+
+## T06-B初回実測・修正（2026-12-02）
+対象6feeaf9a604fbdd7c294a31586305454451d9f2c。ユーザーの指定Anaconda plant-shuttle Python 3.14.10（sys.executable一致）で9ファイルを個別unittest discover実行。B18中11成功/7失敗（B02/03/04/06/14/16/18、0.084秒）、A15成功（0.022秒）、既存210成功（MD40/AC38/MC5/WS28/IL37/SM44/R05 18）。計243件中236成功・7失敗、skip記載なし。B正常接続済み終了のdisconnect失敗を確認。原因となるコード不整合：T06-B通信境界は厳密True応答を要求する一方、MockCommunication.disconnect正常経路は暗黙None返却だった。正常モック応答TrueとProtocolのbool型を整合、None/False/不正応答の拒否は維持。B19・MC06を追加し、修正後予定245件（B19/A15/既存210+MC06）を再実測する。修正後未実行、独立レビュー・実機未実施。

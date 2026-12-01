@@ -769,5 +769,72 @@ class ControllerIntegrationTests(unittest.TestCase):
         self.assertFalse(self.c.is_standby_confirmed())
         self.assertIsNone(self.i.grant_agv())
 
+
+    def test_D20_final_publication_and_shared_stop(self):
+        self.make(timeout=2)
+        t=self.grant()
+        self.scripted_command()
+        entered,resume=Event(),Event()
+        original=self.com.pose_matches
+        calls=[]
+        def matcher(a,b):
+            calls.append((a,b))
+            if len(calls)==2:
+                entered.set()
+                if not resume.wait(2):
+                    raise RuntimeError("test gate expired")
+            return original(a,b)
+        self.com.pose_matches=matcher
+        results,stops=[],[]
+        movement=Thread(target=lambda:results.append(self.c.move_to(self.segment(1),ticket=t)))
+        stop1=Thread(target=lambda:stops.append(self.s.request_stop("external stop one")))
+        stop2=Thread(target=lambda:stops.append(self.s.request_stop("external stop two")))
+        movement.start()
+        try:
+            self.assertTrue(entered.wait(1))
+            stop1.start()
+            stop2.start()
+            stop1.join(2)
+            stop2.join(2)
+            self.assertFalse(stop1.is_alive())
+            self.assertFalse(stop2.is_alive())
+            self.assertEqual(len(stops),2)
+            self.assertEqual(stops[0],stops[1])
+            self.assertIsNotNone(self.i.fault_reason)
+        finally:
+            resume.set()
+            movement.join(3)
+            for worker in (stop1,stop2):
+                if worker.ident is not None:
+                    worker.join(3)
+        self.assertFalse(movement.is_alive())
+        self.assertEqual(len(results),1)
+        self.assertIs(results[0].outcome.status,MotionStatus.UNKNOWN)
+        self.assertTrue(results[0].acceptance_may_have_occurred)
+        self.assertEqual(self.ops().count("stop"),1)
+        self.assertFalse(self.c.is_standby_confirmed())
+
+    def test_D21_pose_observation_changes_after_authorization(self):
+        self.make()
+        t=self.grant()
+        original=self.c.issuer.issue
+        captured=[]
+        def issue(*args,**kwargs):
+            auth=original(*args,**kwargs)
+            self.assertIsNotNone(auth)
+            captured.append(auth)
+            self.b.pose=Pose(.5,0,0,0)
+            self.com.read_pose_evidence(ticket=t)
+            self.assertTrue(self.com.wait_until_idle(.5))
+            return auth
+        before=len(self.submits())
+        with patch.object(self.c.issuer,"issue",side_effect=issue):
+            r=self.c.move_to(self.segment(1),ticket=t)
+        self.assertEqual(len(captured),1)
+        self.assertIsNot(r.outcome.status,MotionStatus.COMPLETED)
+        self.assertFalse(r.acceptance_may_have_occurred)
+        self.assertEqual(len(self.submits()),before)
+        self.assertIsNotNone(self.i.fault_reason)
+
 if __name__=="__main__":
     unittest.main()

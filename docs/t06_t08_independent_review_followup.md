@@ -19,3 +19,5 @@
 
 ## 実機
 機種は製作者申告Dobot Magician V2。FW・停止手段・静止観測源・配置は未確認。造花は購入済み、到着未確認。追加の専用センサーやカメラを必須にはしないが、停止確認不能を成功にしない。現物の既存停止手段と人による安全確認を優先し、適用可能性を別承認する。実機設定・接続・操作・mainマージは今回の承認外。T09無接続通信アダプタの実装はこの修正PRに含めない。
+## 独立監査対応版の実測（2026-12-02）
+対象 `c75e703f05746e7b62cecce167d0513f23652508`。ユーザー提供PowerShellログで指定Windows Anaconda plant-shuttle Python 3.14.10、HEAD一致、13スイート各1回、全312件成功、失敗0、スキップ報告0、追加反復0、全ExitCode 0、スクリプト最終成功表示を確認。内訳：ArmManager10、Pollination8、ArmCommunication38、MotionInterlock37、SafetyManager44、Controller統合44、close21、Controller3、待機証拠15、models40、mock6、workspace28、T05回帰18。試験内時間の合計4.218秒（起動等を含まない）。修正版の限定独立レビューは未実施。AGV解除・周期監視・物理帰還経路等は未解決。実機接続・mainマージなし。文書のみの追記では同じコードの再実行不要。

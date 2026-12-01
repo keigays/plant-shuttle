@@ -97,25 +97,44 @@ class SafetyManager:
             self.interlock.revoke("monitor real-time deadline expired")
         return self._finish_monitor_locked(state, False)
 
-    def monitor(self):
+    def monitor(self, *, deadline=None, real_deadline=None, ticket=None):
+        # A controller supplies its original ticket and both absolute deadlines.
+        # Legacy callers retain the one-monitor shared-result contract.
+        for value in (deadline, real_deadline):
+            if value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+                raise ValueError("monitor deadline must be finite")
+        caller_real = monotonic() + self.policy.monitor_timeout
+        if real_deadline is not None:
+            caller_real = min(caller_real, real_deadline)
+        if deadline is not None:
+            caller_real = min(caller_real, monotonic() + max(0, deadline-self.clock()))
         with self._cv:
+            if ticket is not None and self.interlock.current_ticket() != ticket:
+                return False
+            if monotonic() >= caller_real:
+                return False
             state = self._monitor_state
             if state is not None:
                 state["waiters"] += 1
                 self._cv.notify_all()
                 try:
                     while not state["done"]:
-                        remaining = state["real_deadline"] - monotonic()
+                        remaining = min(state["real_deadline"], caller_real) - monotonic()
                         if remaining <= 0:
-                            self._expire_monitor_locked(state)
-                            break
+                            if monotonic() >= state["real_deadline"]:
+                                self._expire_monitor_locked(state)
+                            return False
                         self._cv.wait(timeout=remaining)
-                    return state["result"]
+                    return bool(state["result"] and monotonic() < caller_real and
+                                (deadline is None or self.clock() < deadline) and
+                                (ticket is None or self.interlock.current_ticket() == ticket))
                 finally:
                     state["waiters"] -= 1
                     self._cv.notify_all()
-            real_deadline = monotonic() + self.policy.monitor_timeout
-            logical_deadline = self.clock() + self.policy.monitor_timeout
+            real_deadline = caller_real
+            logical_deadline = self.clock() + min(self.policy.monitor_timeout, max(0, real_deadline-monotonic()))
+            if deadline is not None:
+                logical_deadline = min(logical_deadline, deadline)
             try:
                 context = self.interlock.begin_monitor(deadline=logical_deadline)
             except Exception:
@@ -144,9 +163,11 @@ class SafetyManager:
                         if not result and context.ticket is not None and self.interlock.current_ticket() == context.ticket:
                             self.interlock.revoke("initialization monitor conditions invalid")
             else:
-                evidence = self.communication.read_status_evidence(ticket=context.ticket, context=context)
+                evidence = self.communication.read_status_evidence(ticket=context.ticket, context=context,
+                    deadline=context.deadline, real_deadline=real_deadline)
                 with self.interlock.sync_lock:
-                    accepted = self.interlock.accept_status_evidence(context, evidence)
+                    accepted = (monotonic() < real_deadline and self.clock() < context.deadline and
+                                self.interlock.accept_status_evidence(context, evidence))
                     result = bool(accepted and evidence.status.connected is True and
                                   evidence.status.fault is False and
                                   evidence.status.motion.value != "unknown")
@@ -162,13 +183,23 @@ class SafetyManager:
             result = False
 
         with self._cv:
-            if not state["done"] and monotonic() >= state["real_deadline"]:
+            if not state["done"] and (monotonic() >= state["real_deadline"] or self.clock() >= state["context"].deadline):
                 return self._expire_monitor_locked(state)
             if state["done"]:
                 return state["result"]
             return self._finish_monitor_locked(state, result, cancel=True)
 
+    def request_close_stop(self):
+        """Share the stop already fenced by begin_arm_close, without re-revoking."""
+        with self._cv:
+            if not self.interlock.arm_closing or self.interlock.fault_reason is None:
+                raise CommunicationError("close not authorized", False)
+        return self._request_stop("controller close", already_fenced=True)
+
     def request_stop(self, reason):
+        return self._request_stop(reason, already_fenced=False)
+
+    def _request_stop(self, reason, *, already_fenced):
         if type(reason) is not str or not reason.strip():
             raise ValueError("stop reason is required")
         with self._cv:
@@ -186,7 +217,8 @@ class SafetyManager:
                 return self._stop
             if self._stop is not None:
                 return self._stop
-            self.interlock.revoke(reason)
+            if not already_fenced and not self.interlock.arm_closing and self.interlock.fault_reason is None:
+                self.interlock.revoke(reason)
             self._stop = StopOutcome(True, StopSendStatus.NOT_ATTEMPTED,
                                      StopConfirmation.UNKNOWN, "stop confirmation pending")
             self._stop_pending = True

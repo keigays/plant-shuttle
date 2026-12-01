@@ -116,3 +116,48 @@ T05 PR #6マージ済み feff1d6。T05 Codex実測210+366=576成功は過去結�
 Codex静的レビュー対象83319ab、重大0・重要2・軽微1、型テスト改善提案1。R06-01〜04追補でCT38＋CI12＝50仕様ID。追加CT-35〜38、既存CT-24/31〜33、CI-03/09を具体化。実測なし、既存210件はT05過去実測。fetchのFETCH_HEAD Permission deniedは原因不明だが対象HEAD一致確認済み。
 
 T06限定再レビュー対象1a286cb：静的レビューでR06-01〜04解消、新規重大・重要0。CT-37/CI-09のshutdown即時拒否と有限待機を明確化。CT38＋CI12＝50仕様ID、既存210件回帰予定。今回テスト実行なし、実装結果未確認。
+
+## T06-A試験準備（未実施）
+Codexの途中実装a3063e7相当では指定Python 3.14.10で既存210件成功との報告。ChatGPT引継ぎ後の変更は未実測。tests/test_t06_standby_evidence.pyのA01〜15（15メソッド）を追加。CT-25〜28、CI-08、CI-07の一部を下位統合モックで検証する予定。Controller全体のCT/CI完了を意味しない。関連既存AC/IL/SMおよび新規ファイルを指定環境で実行する。実機検証なし。
+
+## T06-Aユーザー実測（2026-12-02）
+対象4a1016660b8a9a542f738e0b6b15cf4c3158c6de、Windows PowerShell (plant-shuttle) 表示。コマンド python -m unittest discover -s tests -p "<各ファイル名>" -v。test_t06_standby_evidence.py 15件/0.022秒、test_arm_communication.py 38件/0.792秒、test_motion_interlock.py 37件/0.012秒は最終OK。test_safety_manager.py 44件/0.494秒は全個別okとRan 44 testsを確認、ログ末尾の最終OKは欠落。合計134個別ok、失敗/skip記載なし。今回ログにはsys.executable/version出力なし（以前の環境確認とは区別）。残り91件の回帰は今回未実行。
+
+## T06-B試験準備（未実施）
+tests/test_t06_close.py B01〜18作成。CT-31/32/33/37/38・CI-09関連の実モックworker/Interlock境界を検証予定。指定環境でB18、A15、既存210件を個別実行。実行結果・独立レビュー・実機検証なし。全CT/CI完了ではない。
+
+## T06-B初回実測・修正（2026-12-02）
+対象6feeaf9a604fbdd7c294a31586305454451d9f2c。ユーザーの指定Anaconda plant-shuttle Python 3.14.10（sys.executable一致）で9ファイルを個別unittest discover実行。B18中11成功/7失敗（B02/03/04/06/14/16/18、0.084秒）、A15成功（0.022秒）、既存210成功（MD40/AC38/MC5/WS28/IL37/SM44/R05 18）。計243件中236成功・7失敗、skip記載なし。B正常接続済み終了のdisconnect失敗を確認。原因となるコード不整合：T06-B通信境界は厳密True応答を要求する一方、MockCommunication.disconnect正常経路は暗黙None返却だった。正常モック応答TrueとProtocolのbool型を整合、None/False/不正応答の拒否は維持。B19・MC06を追加し、修正後予定245件（B19/A15/既存210+MC06）を再実測する。修正後未実行、独立レビュー・実機未実施。
+
+## T06-B再実測（2026-12-02）
+対象a8f2a21b1fb6d3a58c1afb0cb8491c04b0f49abb。ユーザー提供PowerShellログ、指定plant-shuttle Pythonパスを$pyに設定し9ファイル個別unittest discover -v。B19/A15/MD40/AC38/MC6/WS28/IL37/SM44/R05 18、計245件全成功、9スイートOK・ExitCode 0、失敗/skipなし。実行時間順0.089/0.021/0.096/0.773/0.001/0.027/0.010/0.487/0.017秒。直前ログでPython 3.14.10とsys.executable確認済み（今回再表示なし）。B初回失敗7件解消、B19/MC06成功。モック範囲合格。
+
+## T06-C試験準備（未実施）
+Controller本体・通信/監視期限伝播・結果型/途中結果・停止通知と待機証拠連携を実装。tests/test_arm_controller.py 3メソッド、tests/test_arm_controller_integration.py 23メソッド追加。既存245＋新規26＝271件予定。全CT/CIの具体条件対応と追加反復はDで確認。実測・独立レビュー・実機未実施。
+
+## T06-C実測（2026-12-02）
+対象68fea85dab6c412c500f161ba657df8ac2d345db。ユーザー提供ログで指定Anaconda plant-shuttle Python 3.14.10のsys.executable/version確認。11ファイルを個別 unittest discover -s tests -p <filename> -v で実行。単体3/統合23/B19/A15/MD40/AC38/MC6/WS28/IL37/SM44/R05 18、合計271件全成功。各suite最終OK・ExitCode 0、失敗/skipなし。実行秒数順0.001/0.870/0.076/0.022/0.094/0.788/0.001/0.022/0.014/0.502/0.012。
+
+## T06-Dレビュー・再試験準備
+R06-D01/02をコード修正、D01〜12追加。docs/t06_test_traceability.md にCT38/CI12の全行を照合し、40対応・10部分と明示。283件予定、追加反復AC38/IL37/SM44/統合35を各3回=462件、合計745件予定。変更後未実測、独立レビューなし、部分項目残存。完了判定保留。
+
+## T06-D初回最終回帰・反復実測（2026-12-02）
+対象6ba9a4fb927284c3aab43530df003e8f353ca8e0。ユーザー提供ログで指定Anaconda plant-shuttle Python 3.14.10とHEAD一致確認。11スイートを個別 unittest discover -s tests -p <filename> -v で実行し、M3/I35/B19/A15/MD40/AC38/MC6/WS28/IL37/SM44/R05 18、計283件全成功。AC38/IL37/SM44/I35を各3回追加実行し462件全成功。合計745件、23実行すべてOK・ExitCode 0、失敗/skipなし。D01〜12成功（反復含む）。R06-D01/02は対象試験範囲で合格。残存10仕様条件の補完・独立レビュー・実機検証は未完了。
+
+## T06-D実測（2026-12-02）
+対象6ba9a4fb927284c3aab43530df003e8f353ca8e0。ユーザー提供ログで指定Anaconda plant-shuttle Python 3.14.10確認。11ファイルの個別unittest discoverで283件全成功（3/35/19/15/40/38/6/28/37/44/18）。AC38/IL37/SM44/I35を各3回追加反復、462件全成功。合計745件、23実行すべてOK/ExitCode 0。D01〜12成功。残存10仕様の補完と独立レビューは未完了。実機なし。
+
+## T06-D不足条件補完の試験準備（未実行）
+D13〜21/B20〜21の11メソッドを追加。11スイート予定3/44/21/15/40/38/6/28/37/44/18＝294件。AC38/IL37/SM44/I44/B21各3回追加反復＝552件、合計846件。製品コード変更なし。今回追加分・再回帰・反復は未実測、独立レビューなし。過去745件成功と区別する。
+
+## T06-D 補完後の回帰・反復実測（2026-12-02）
+対象 `fb5e879a3d1b7868ccef775e3b14f0c5bda136e9`。ユーザー提供PowerShellログでHEAD、WindowsのAnaconda環境 `plant-shuttle` の `sys.executable`、Python 3.14.10を確認。実機操作なし。
+
+- 全回帰：`& $py -m unittest discover -s tests -p $test -v` で11ファイルを個別実行。Controller単体3、統合44、close21、待機証拠15、MD40、AC38、MC6、WS28、IL37、SM44、R05回帰18の計294件成功。D13〜21とB20〜21の個別結果もすべてok。
+- 追加反復：同じdiscoverコマンドを `-v` なしで実行。AC38、IL37、SM44、統合44、close21を各3回、計552件成功。
+- 合計846件成功（反復を含む）。26実行すべてOK、ExitCode 0。失敗・スキップの記載なし。独立レビュー未実施。
+
+## T06-D 再実測・モック検証完了（2026-12-02）
+実測対象 `888edfc2547d3baeff3f3bc2fd9a39c59bf4422d`。ユーザー提供のPowerShellログでWindowsの指定Anaconda環境 `plant-shuttle` の `sys.executable` とPython 3.14.10、対象HEADを確認。全回帰294件・追加反復552件、計846件成功。26実行すべてOK / ExitCode 0。強化後のCI-02は全回帰で個別にok、Controller統合44件の3回反復も成功。CT-01〜38・CI-01〜12の全50仕様について、対応試験の照合とモック実測によるT06-Dを完了と判定。独立レビュー未実施。実機検証とT08のAGV終了証拠再取得は後工程。
+
+全回帰は11ファイルを `& $py -m unittest discover -s tests -p $test -v` で個別実行。AC38、IL37、SM44、統合44、close21、Controller単体3、待機証拠15、MD40、MC6、WS28、R05回帰18。追加反復は先頭5スイートを `-v` なしで各3回実行。失敗・スキップなし。前回 `fb5e879` の846件とは別の実測記録。

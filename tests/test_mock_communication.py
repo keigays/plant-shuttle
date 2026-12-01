@@ -75,5 +75,14 @@ class MockTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.clock.advance(-1)
 
+    def test_mc06_disconnect_acknowledgement(self):
+        b=self.backend
+        self.assertTrue(b.connect("session",1))
+        self.assertIs(b.disconnect(1),True)
+        self.assertFalse(b.connected)
+        for response in (None,False,"corrupted"):
+            b.script("disconnect",response)
+            self.assertIs(b.disconnect(1),response)
+
 if __name__ == "__main__":
     unittest.main()

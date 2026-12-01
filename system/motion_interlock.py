@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 from enum import Enum
 import math
-from threading import RLock
+from threading import RLock, Event
+from time import monotonic
 from uuid import uuid4
 
 from arm.models import CommandToken, DeviceStatus, DeviceMotion, MotionSegment, Pose, PathDecision, PathStatus
@@ -273,6 +274,7 @@ class MotionInterlock:
         self._auth_checkers = {}
         self._workspace_policy = None
         self._listeners = []
+        self._stop_events = []
         self._release_listeners = []
         self._communication = None
         self._pose_latest = None
@@ -288,6 +290,14 @@ class MotionInterlock:
         self._monitor_contexts = {}
         self._session_id = None
         self._agv_started = False
+        self._arm_closing = False
+        self._standby_target = None
+        self._standby_ttl = None
+        self._standby_publication = None
+        self._standby_used_pose_id = None
+        self._standby_used_status_id = None
+        self._pose_revision = -1
+        self._status_revision = -1
 
     @staticmethod
     def _positive(value, name):
@@ -314,9 +324,19 @@ class MotionInterlock:
                     raise TypeError("release callback must be callable")
                 self._release_listeners.append(release_callback)
 
+    def subscribe_stop_event(self, event):
+        if not isinstance(event, Event):
+            raise TypeError("stop event required")
+        with self.sync_lock:
+            self._stop_events.append(event)
+            if self.fault_reason is not None or self._arm_closing:
+                event.set()
+
     def _revoke_locked(self, reason):
         if self.fault_reason is None:
             self.fault_reason = reason
+        for event in self._stop_events:
+            event.set()
         self.generation += 1
         self.owner, self._ticket = MotionOwner.NONE, None
         self._auth.clear()
@@ -344,6 +364,8 @@ class MotionInterlock:
             raise TypeError("evidence must be TimedEvidence")
         callbacks = ()
         with self.sync_lock:
+            if self._standby_target is not None and name in self.ARM_END_REQUIRED:
+                raise ValueError("ARM end evidence requires observed standby publication")
             current_epoch = self._evidence_epochs.get(name)
             previous = self._evidence.get(name)
             if current_epoch is not None and evidence.source_epoch != current_epoch:
@@ -381,6 +403,8 @@ class MotionInterlock:
                 raise TypeError("evidence must be TimedEvidence")
         callbacks = ()
         with self.sync_lock:
+            if self._standby_target is not None and set(evidence_by_name).intersection(self.ARM_END_REQUIRED):
+                raise ValueError("ARM end evidence requires observed standby publication")
             for name, evidence in evidence_by_name.items():
                 current_epoch = self._evidence_epochs.get(name)
                 previous = self._evidence.get(name)
@@ -416,6 +440,8 @@ class MotionInterlock:
         _text(name, "evidence name"); _text(epoch, "source epoch")
         callbacks = ()
         with self.sync_lock:
+            if self._standby_target is not None and name in self.ARM_END_REQUIRED:
+                self._invalidate_arm_standby_locked()
             self._evidence_epochs[name] = epoch
             self._evidence.pop(name, None)
             self._evidence_ticket_ids.pop(name, None)
@@ -454,6 +480,10 @@ class MotionInterlock:
             valid_until = self._evidence_ok(required, now)
             if valid_until is None:
                 return None
+            if self._standby_target is not None:
+                self._invalidate_arm_standby_locked()
+                self._pose_latest = None
+                self._status_latest = None
             self.generation += 1
             ticket = PermitTicket(MotionOwner.ARM, self.generation, kind,
                                   self.environment_revision, self.issuer_id, uuid4().hex)
@@ -464,6 +494,8 @@ class MotionInterlock:
     def grant_agv(self):
         with self.sync_lock:
             now = self.clock()
+            if self._standby_target is not None and not self._standby_confirmed_locked():
+                return None
             required = self.COMMON + self.AGV_REQUIRED
             deadline = self._evidence_ok(required, now)
             arm_names = tuple(name for name in self.AGV_REQUIRED if name.startswith("arm_"))
@@ -520,6 +552,8 @@ class MotionInterlock:
             return False
         deadline = self._evidence_ok(required, self.clock())
         if "arm_standby_confirmed" in required:
+            if self._standby_target is not None and not self._standby_confirmed_locked(allow_agv_reservation=True):
+                return False
             arm_names = tuple(name for name in required if name.startswith("arm_"))
             agv_names = tuple(name for name in required if name.startswith("agv_"))
             arm_epochs = {self._evidence[name].source_epoch for name in arm_names if name in self._evidence}
@@ -543,6 +577,8 @@ class MotionInterlock:
         with self.sync_lock:
             if revision != self.policy_revision:
                 self.policy_revision = revision
+                if self._standby_target is not None:
+                    self._invalidate_arm_standby_locked()
                 self._workspace_policy = None
                 self._pose_latest = None
                 self._auth.clear(); self._auth_reserved.clear(); self._auth_checkers.clear()
@@ -557,6 +593,8 @@ class MotionInterlock:
         with self.sync_lock:
             if revision != self.environment_revision:
                 self.environment_revision = revision
+                if self._standby_target is not None:
+                    self._invalidate_arm_standby_locked()
                 self._pose_latest = None
                 self._auth.clear(); self._auth_reserved.clear(); self._auth_checkers.clear()
                 self._evidence_revision += 1
@@ -603,6 +641,174 @@ class MotionInterlock:
             return InterlockSnapshot(self.owner, self.generation, self.environment_revision,
                                      self.policy_revision, self.fault_reason, len(self._reservations),
                                      len(self._accepted), len(self._unresolved), self._evidence_revision)
+
+    @property
+    def arm_closing(self):
+        with self.sync_lock:
+            return self._arm_closing
+
+    def begin_arm_close(self, *, ticket=None):
+        """Fence both owners atomically, without disturbing a preceding AGV grant."""
+        with self.sync_lock:
+            if self._arm_closing or self.owner not in (MotionOwner.NONE, MotionOwner.ARM):
+                return False
+            # Check all ledgers, even after an earlier fault removed the owner.
+            if (any(r.ticket.owner is MotionOwner.AGV for r in self._accepted.values()) or
+                    any(r.ticket.owner is MotionOwner.AGV for r in self._unresolved.values()) or
+                    any(row[0].ticket.owner is MotionOwner.AGV for row in self._reservations.values())):
+                return False
+            if self.owner is MotionOwner.NONE:
+                if ticket is not None or self._ticket is not None:
+                    return False
+            elif (type(ticket) is not PermitTicket or ticket.owner is not MotionOwner.ARM or
+                  ticket != self._ticket or ticket.generation != self.generation or
+                  ticket.issuer_id != self.issuer_id or ticket.environment_revision != self.environment_revision):
+                return False
+            self._arm_closing = True
+            if self._standby_target is not None:
+                self._invalidate_arm_standby_locked()
+            callbacks = self._revoke_locked("controller close")
+        self._notify_revocation(callbacks)
+        return True
+
+    def configure_arm_standby(self, target, ttl):
+        """Enable observation-backed standby proof for the T06 mock path.
+
+        T05 fixture-only interlocks retain their original evidence interface.
+        A configured interlock cannot switch back to that legacy path.
+        """
+        if type(target) is not Pose:
+            raise TypeError("standby target must be Pose")
+        ttl = self._positive(ttl, "standby proof ttl")
+        with self.sync_lock:
+            if self._standby_target is not None:
+                if self._standby_target != target or self._standby_ttl != ttl:
+                    raise ValueError("standby configuration is immutable")
+                return
+            if self.owner is not MotionOwner.NONE or self._reservations or self._accepted or self._unresolved:
+                raise RuntimeError("configure standby before granting motion")
+            self._standby_target, self._standby_ttl = target, ttl
+            self._invalidate_arm_standby_locked()
+
+    def _invalidate_arm_standby_locked(self):
+        self._standby_publication = None
+        for name in self.ARM_END_REQUIRED:
+            self._evidence.pop(name, None)
+            self._evidence_ticket_ids.pop(name, None)
+            self._evidence_revisions.pop(name, None)
+        self._evidence_revision += 1
+
+    def _standby_inputs_locked(self, ticket, pose, status, expected_snapshot):
+        now = self.clock()
+        comm = self._communication
+        if (self._standby_target is None or comm is None or
+                type(ticket) is not PermitTicket or ticket.owner is not MotionOwner.ARM or
+                not self._validate_locked(ticket, CommandKind.MOVE) or
+                type(expected_snapshot) is not InterlockSnapshot or self.snapshot() != expected_snapshot or
+                type(pose) is not PoseEvidence or type(status) is not StatusEvidence or
+                pose is not self._pose_latest or status is not self._status_latest or
+                status.ticket != ticket or self._session_id is None or
+                pose.session_id != self._session_id or status.session_id != self._session_id or
+                pose.environment_revision != self.environment_revision or
+                status.environment_revision != self.environment_revision or
+                status.policy_revision != self.policy_revision or
+                pose.source_epoch != self._pose_epoch or pose.source_sequence != self._pose_sequence or
+                status.source_epoch != self._status_epoch or status.source_sequence != self._status_adopted or
+                self._status_revision <= self._pose_revision or
+                pose.evidence_id == self._standby_used_pose_id or
+                status.evidence_id == self._standby_used_status_id or
+                not pose.observed_at <= status.observed_at <= now or
+                now >= min(pose.valid_until, status.valid_until) or
+                status.status.connected is not True or status.status.fault is not False or
+                status.status.motion is not DeviceMotion.STOPPED or status.status.pose is None or
+                self._reservations or self._accepted or self._unresolved or
+                comm.worker_busy or comm.quarantined or comm.closing or comm.fault_latched or
+                comm.active_command is not None):
+            return False
+        if self._arm_completion_revision is not None and (
+                self._pose_revision <= self._arm_completion_revision or
+                self._status_revision <= self._arm_completion_revision):
+            return False
+        return True
+
+    def publish_arm_standby(self, ticket, pose_evidence, status_evidence, *,
+                            valid_until, expected_snapshot, real_deadline=None):
+        """Atomically derive all four end proofs from actual adopted observations."""
+        valid_until = _time(valid_until, "standby valid_until")
+        if real_deadline is not None:
+            real_deadline = _time(real_deadline, "standby real deadline")
+        with self.sync_lock:
+            if real_deadline is not None and monotonic() >= real_deadline:
+                return False
+            if not self._standby_inputs_locked(ticket, pose_evidence, status_evidence, expected_snapshot):
+                return False
+            target = self._standby_target
+            predicate = self._communication.pose_matches
+        # Pure predicate only; never hold the interlock during evaluation.
+        try:
+            pose_match = predicate(target, pose_evidence.pose)
+            status_match = predicate(target, status_evidence.status.pose)
+        except Exception:
+            return False
+        if pose_match is not True or status_match is not True:
+            return False
+        with self.sync_lock:
+            if real_deadline is not None and monotonic() >= real_deadline:
+                return False
+            if not self._standby_inputs_locked(ticket, pose_evidence, status_evidence, expected_snapshot):
+                return False
+            if predicate is not self._communication.pose_matches:
+                return False
+            required_deadline = self.required_evidence_deadline(ticket, operation=CommandKind.MOVE)
+            if required_deadline is None:
+                return False
+            observed = min(pose_evidence.observed_at, status_evidence.observed_at)
+            expiry = min(valid_until, pose_evidence.valid_until, status_evidence.valid_until,
+                         required_deadline, observed + self._standby_ttl)
+            if expiry <= self.clock():
+                return False
+            # A new publication needs two new observations, even after invalidation.
+            proof = TimedEvidence(True, observed, expiry, self.environment_revision, self._session_id)
+            self._evidence_revision += 1
+            for name in self.ARM_END_REQUIRED:
+                self._evidence[name] = proof
+                self._evidence_epochs[name] = self._session_id
+                self._evidence_ticket_ids[name] = ticket.ticket_id
+                self._evidence_revisions[name] = self._evidence_revision
+            self._standby_used_pose_id = pose_evidence.evidence_id
+            self._standby_used_status_id = status_evidence.evidence_id
+            self._standby_publication = (ticket, pose_evidence, status_evidence, proof,
+                                         self.policy_revision, self._evidence_revision)
+            return True
+
+    def _standby_confirmed_locked(self, *, allow_agv_reservation=False):
+        publication = self._standby_publication
+        comm = self._communication
+        if (publication is None or comm is None or self.fault_reason is not None or
+                self._arm_closing or self._unresolved or
+                (not allow_agv_reservation and (self._accepted or self._reservations)) or
+                comm.worker_busy or comm.quarantined or comm.closing or comm.fault_latched or
+                comm.active_command is not None):
+            return False
+        ticket, pose, status, proof, policy, revision = publication
+        if (self.owner is MotionOwner.ARM and self._ticket != ticket or
+                self.owner is MotionOwner.AGV and self._agv_started or
+                self._session_id is None or proof.source_epoch != self._session_id or
+                proof.environment_revision != self.environment_revision or policy != self.policy_revision or
+                not proof.observed_at <= self.clock() < proof.valid_until or
+                self._arm_completion_revision is not None and revision <= self._arm_completion_revision):
+            return False
+        if self._evidence_ok(self.ARM_END_REQUIRED, self.clock()) is None:
+            return False
+        return all(self._evidence.get(name) is proof and
+                   self._evidence_ticket_ids.get(name) == ticket.ticket_id and
+                   self._evidence_revisions.get(name) == revision
+                   for name in self.ARM_END_REQUIRED)
+
+    def standby_confirmed(self):
+        """Read-only confirmation; never refresh timestamps or perform I/O."""
+        with self.sync_lock:
+            return self._standby_confirmed_locked()
 
     def current_ticket(self):
         with self.sync_lock:
@@ -673,6 +879,9 @@ class MotionInterlock:
             self._pose_evidence_ids.add(evidence.evidence_id)
             self._pose_latest = evidence
             self._evidence_revision += 1
+            self._pose_revision = self._evidence_revision
+            if self._standby_publication is not None and evidence.pose != self._standby_publication[1].pose:
+                self._invalidate_arm_standby_locked()
             if self._session_id is None:
                 self._session_id = evidence.session_id
             return True
@@ -797,6 +1006,11 @@ class MotionInterlock:
             return context.ticket == self._ticket and self._validate_locked(context.ticket, CommandKind.READ_STATUS)
         return self.owner is MotionOwner.NONE and self.fault_reason is None
 
+    def reservation_accepted(self, reservation):
+        """Read the acceptance ledger at the timeout linearization point."""
+        with self.sync_lock:
+            return self._accepted.get(getattr(reservation, "reservation_id", None)) == reservation and reservation is not None
+
     def accept_command(self, reservation):
         # Check an authorization outside the shared lock, then compare the full
         # snapshot again at the linearization point.
@@ -908,6 +1122,9 @@ class MotionInterlock:
                         self._evidence.pop(name, None)
                         self._evidence_ticket_ids.pop(name, None)
                     self._evidence_revision += 1
+                if self._standby_target is not None and reservation.operation in (CommandKind.MOVE, CommandKind.SETTING, CommandKind.CONNECT):
+                    self._invalidate_arm_standby_locked()
+                    self._status_latest = None
                 row[1] = True
                 row[2] = "accepted"
                 self._accepted[reservation.reservation_id] = reservation
@@ -972,6 +1189,9 @@ class MotionInterlock:
             comm = self._communication
             if comm is not None and getattr(comm, "release_blocked", False):
                 return False
+            if (ticket.owner is MotionOwner.ARM and self._standby_target is not None and
+                    not self._standby_confirmed_locked()):
+                return False
             required = self.ARM_END_REQUIRED if ticket.owner is MotionOwner.ARM else self.AGV_END_REQUIRED
             end_deadline = self._evidence_ok(required, self.clock())
             if end_deadline is None:
@@ -1019,6 +1239,8 @@ class MotionInterlock:
         with self.sync_lock:
             if self.fault_reason is None:
                 self.fault_reason = reason
+            for event in self._stop_events:
+                event.set()
             self.generation += 1
             self.owner, self._ticket = MotionOwner.NONE, None
             self._auth.clear(); self._auth_reserved.clear()
@@ -1097,6 +1319,8 @@ class MotionInterlock:
             if len(agv_epochs) != 1:
                 return None
             self.environment_revision = new_environment
+            if self._standby_target is not None:
+                self._invalidate_arm_standby_locked()
             self.generation += 1
             for name in tuple(self._evidence):
                 if name.startswith("arm_") or name in ("flower_fresh", "agv_stopped", "agv_standby_confirmed"):
@@ -1160,6 +1384,8 @@ class MotionInterlock:
     def bind_session(self, session_id):
         _text(session_id, "session_id")
         with self.sync_lock:
+            if self._standby_target is not None:
+                self._invalidate_arm_standby_locked()
             self._session_id = session_id
             self._pose_epoch = None
             self._pose_sequence = -1
@@ -1180,6 +1406,8 @@ class MotionInterlock:
         with self.sync_lock:
             if session_id != self._session_id:
                 return False
+            if self._standby_target is not None:
+                self._invalidate_arm_standby_locked()
             self._session_id = None
             self._pose_latest = None
             self._pose_epoch = None
@@ -1315,6 +1543,10 @@ class MotionInterlock:
             self._status_adopted = evidence.source_sequence
             self._status_latest = evidence
             self._evidence_revision += 1
+            self._status_revision = self._evidence_revision
+            if self._standby_publication is not None and (evidence.status.motion is not DeviceMotion.STOPPED or
+                    evidence.status.pose != self._standby_publication[2].status.pose):
+                self._invalidate_arm_standby_locked()
             self._monitor_contexts.pop(context.monitor_id, None)
             self._status_issued.pop(evidence.evidence_id, None)
             self._status_published.discard(evidence.evidence_id)

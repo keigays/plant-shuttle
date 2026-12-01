@@ -217,7 +217,7 @@ class SafetyManager:
                 return self._stop
             if self._stop is not None:
                 return self._stop
-            if not already_fenced and not self.interlock.arm_closing:
+            if not already_fenced and not self.interlock.arm_closing and self.interlock.fault_reason is None:
                 self.interlock.revoke(reason)
             self._stop = StopOutcome(True, StopSendStatus.NOT_ATTEMPTED,
                                      StopConfirmation.UNKNOWN, "stop confirmation pending")

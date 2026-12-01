@@ -51,8 +51,12 @@ class ArmCommunication:
     """
     def __init__(self, backend=None, *, permit=None, interlock=None, clock=monotonic,
                  deadlines=None, pose_matches=None, status_ttl=None):
-        if not isinstance(backend, MockCommunication):
-            raise ValueError("T04 requires an explicit mock backend")
+        from .offline_adapter import OfflineAdapter
+        if type(backend) is OfflineAdapter:
+            if backend.clock is not clock or backend._pose_matches is not pose_matches:
+                raise ValueError("offline adapter must share clock and pose predicate")
+        elif not isinstance(backend, MockCommunication):
+            raise ValueError("explicit in-memory mock backend required")
         if (permit is None) == (interlock is None):
             raise ValueError("choose exactly one permit mode")
         if permit is not None and not isinstance(permit, MockPermit):

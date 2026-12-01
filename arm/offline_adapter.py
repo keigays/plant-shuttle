@@ -51,12 +51,13 @@ class OfflineAdapter:
         return MotionStatus.UNKNOWN
 
     def submit(self, target, deadline, *, permitted=True, revoke_after_accept=False,
-               partial_write=False):
+               partial_write=False, response_id=84, response_ctrl=3):
         if (not self.connected or self.fenced or self.pending is not None or
                 permitted is not True or not isfinite(deadline) or self.clock() >= deadline):
             return None
         if target is not None and type(target) is not Pose:
             raise TypeError("mock target must be Pose or setting (None)")
+        self.expected_fields = bytes((response_id, response_ctrl))
         self.sequence += 1
         self.pending = CommandToken(self.session, self.sequence)
         self.target = target
@@ -71,7 +72,7 @@ class OfflineAdapter:
         # Logical ledger identity precedes the simulated device acknowledgment.
         return None
 
-    def feed_ack(self, data, *, source_session, expected_id, expected_ctrl):
+    def feed_ack(self, data, *, source_session):
         """Supply one fragment. Source session belongs to the simulated reader."""
         if self.fenced or self.pending is None:
             return None
@@ -88,7 +89,7 @@ class OfflineAdapter:
             return None
         if len(buf) < 14:
             return None
-        if buf[3:5] != bytes((expected_id, expected_ctrl)) or sum(buf[3:]) % 256:
+        if buf[3:5] != self.expected_fields or sum(buf[3:]) % 256:
             self._fail()
             return None
         self.number = int.from_bytes(buf[5:13], "little")

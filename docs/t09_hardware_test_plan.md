@@ -14,6 +14,11 @@
 
 根拠：[外部IF](arm_external_interface.md)、[動作仕様](arm_operation_spec.md)、[T07](pollination_design.md)、[T08](arm_manager_design.md)、[試験台帳](test_results.md)、[通信設計](arm_communication_design.md)、[使用版ライブラリの調査](pydobot_source_review.md)。
 
+## 現時点の準備状況（2026-12-02、製作者確認）
+
+- 使用予定のブラシは未定。工具の寸法とオフセットは選定・取付後に測定する。
+- アーム・机・カメラ・花の全体配置は未定。台車は製作中で、完成後の実測寸法を使って配置を検討する。配置の確定日は未定。
+
 ## 現物確認票
 
 各行の初期状態は未確認。確認者は役割名で記録する。資料には実機識別用の管理名、根拠の資料名・版・ページ、測定方法、値と単位、測定日を残す。公開資料に個人情報やPC固有パスを含めない。

@@ -31,6 +31,7 @@ class _Request:
     future: Future
     kind: str
     accepted: bool = False
+    reservation: object = None
 
 @dataclass(frozen=True)
 class _Command:
@@ -46,42 +47,66 @@ class ArmCommunication:
     Mock only. An unresolved backend call is quarantined, not cancelled by fiction.
     Call close_worker() in tests after releasing any intentionally blocked mock.
     """
-    def __init__(self, backend=None, *, permit=None, clock=monotonic,
-                 deadlines=None, pose_matches=None):
+    def __init__(self, backend=None, *, permit=None, interlock=None, clock=monotonic,
+                 deadlines=None, pose_matches=None, status_ttl=2.0):
         if not isinstance(backend, MockCommunication):
             raise ValueError("T04 requires an explicit mock backend")
-        if not isinstance(permit, MockPermit) or not isinstance(deadlines, Deadlines) or not callable(pose_matches):
-            raise ValueError("explicit mock permit, deadlines and pose predicate required")
+        if (permit is None) == (interlock is None):
+            raise ValueError("choose exactly one permit mode")
+        if permit is not None and not isinstance(permit, MockPermit):
+            raise ValueError("legacy mode requires MockPermit")
+        if interlock is not None:
+            from system.motion_interlock import MotionInterlock
+            if type(interlock) is not MotionInterlock:
+                raise ValueError("integrated mode requires MotionInterlock")
+        if not isinstance(deadlines, Deadlines) or not callable(pose_matches):
+            raise ValueError("deadlines and pose predicate required")
+        if type(status_ttl) not in (int, float) or not math.isfinite(status_ttl) or status_ttl <= 0:
+            raise ValueError("status_ttl must be finite and positive")
         self.backend = backend
         self.permit = permit
+        self.interlock = interlock
+        self.status_ttl = float(status_ttl)
         self.clock = clock
         self.deadlines = deadlines
         self.pose_matches = pose_matches
-        self._cv = Condition(permit.lock)
+        self.sync_lock = permit.lock if permit is not None else interlock.sync_lock
+        self._cv = Condition(self.sync_lock)
         self._queue = deque()
         self._active = None
         self._stop_request = None
         self._stop_result = None
         self._error = None
         self._session = None
+        self._pose_epoch = uuid4().hex
+        self._pose_sequence = -1
         self._connected = False
         self._command = None
         self._counter = 0
         self._closing = False
         self._quarantined = False
         self._worker = Thread(target=self._run, name="arm-mock-worker", daemon=True)
-        permit.subscribe(self._revoked)
+        if permit is not None:
+            permit.subscribe(self._revoked)
+        else:
+            interlock.status_ttl = self.status_ttl
+            interlock.subscribe_revocation(self._revoked)
         self._worker.start()
 
     @property
     def fault_latched(self):
         with self._cv:
-            return self._error is not None
+            return self._error is not None or (self.interlock is not None and self.interlock.fault_reason is not None)
 
     @property
     def both_blocked(self):
         with self._cv:
-            return self.permit.blocked
+            return self.permit.blocked if self.permit is not None else self.interlock.fault_reason is not None
+
+    @property
+    def worker_busy(self):
+        with self._cv:
+            return self._active is not None or bool(self._queue)
 
     def last_error(self):
         with self._cv:
@@ -92,7 +117,10 @@ class ArmCommunication:
     def _latch_locked(self, reason, unknown):
         if self._error is None:
             self._error = (reason, unknown)
-        self.permit.prohibit()
+        if self.permit is not None:
+            self.permit.prohibit()
+        elif self.interlock.fault_reason is None:
+            self.interlock.revoke(reason)
         while self._queue:
             req = self._queue.popleft()
             if not req.future.done():
@@ -101,12 +129,22 @@ class ArmCommunication:
 
     def _revoked(self):
         with self._cv:
-            self._latch_locked("permit revoked", self._active is not None or self._command is not None)
+            if self.interlock is not None and self.interlock.fault_reason is not None:
+                if self._error is None:
+                    self._error = (self.interlock.fault_reason, self._active is not None or self._command is not None)
+                while self._queue:
+                    req = self._queue.popleft()
+                    if not req.future.done():
+                        req.future.set_exception(CommunicationError("normal request prohibited", False))
+                self._cv.notify_all()
+            else:
+                self._latch_locked("permit revoked", self._active is not None or self._command is not None)
             self._schedule_stop_locked()
 
     def _schedule_stop_locked(self):
         if self._stop_request is None and self._stop_result is None:
-            self._stop_request = _Request(self.permit.generation, self.clock()+self.deadlines.stop,
+            generation = self.permit.generation if self.permit is not None else self.interlock.generation
+            self._stop_request = _Request(generation, self.clock()+self.deadlines.stop,
                                           self._perform_stop, Future(), "stop")
             self._cv.notify_all()
         return self._stop_request
@@ -119,7 +157,9 @@ class ArmCommunication:
     def _check_locked(self, req):
         if self._closing or self._quarantined or self._error is not None:
             raise CommunicationError("normal request prohibited", req.accepted)
-        if not self.permit.valid(req.generation):
+        valid = (self.permit.valid(req.generation) if self.permit is not None else
+                 req.reservation is not None and self.interlock.validate(req.reservation.ticket, req.reservation.operation))
+        if not valid:
             raise self._fail_locked("permit invalid", req.accepted)
         if self.clock() >= req.deadline:
             raise self._fail_locked("deadline expired", req.accepted)
@@ -128,15 +168,33 @@ class ArmCommunication:
         with self._cv:
             self._check_locked(req)
 
-    def _request(self, fn, kind, deadline=None):
+    def _request(self, fn, kind, deadline=None, *, ticket=None, operation=None,
+                 segment=None, authorization=None, command_token=None):
         with self._cv:
-            req = _Request(self.permit.generation,
-                           min(self.clock()+self.deadlines.communication, deadline)
-                           if deadline is not None else self.clock()+self.deadlines.communication,
-                           fn, Future(), kind)
-            self._check_locked(req)
+            absolute_deadline = (min(self.clock()+self.deadlines.communication, deadline)
+                                 if deadline is not None else self.clock()+self.deadlines.communication)
+            reservation = None
+            if self.interlock is not None:
+                from system.motion_interlock import CommandKind
+                if ticket is None or type(operation) is not CommandKind:
+                    raise CommunicationError("explicit interlock ticket required", False)
+                try:
+                    reservation = self.interlock.reserve_command(ticket, operation, deadline=absolute_deadline,
+                        segment=segment, authorization=authorization, command_token=command_token)
+                except Exception as exc:
+                    raise CommunicationError(str(exc), False) from exc
+            generation = self.permit.generation if self.permit is not None else ticket.generation
+            req = _Request(generation, absolute_deadline, fn, Future(), kind, reservation=reservation)
+            try:
+                self._check_locked(req)
+            except Exception:
+                if reservation is not None:
+                    self.interlock.cancel_reservation(reservation)
+                raise
             if kind == "submit" and (self._command is not None or any(r.kind == "submit" for r in self._queue) or
                     (self._active is not None and self._active.kind == "submit")):
+                if reservation is not None:
+                    self.interlock.cancel_reservation(reservation)
                 raise CommunicationError("previous command unresolved", False)
             self._queue.append(req)
             self._cv.notify_all()
@@ -180,6 +238,12 @@ class ArmCommunication:
                         if not req.future.done():
                             req.future.set_exception(exc)
                         continue
+                if self.interlock is not None and req.kind not in ("stop", "disconnect"):
+                    if not self.interlock.accept_command(req.reservation):
+                        self.interlock.cancel_reservation(req.reservation)
+                        if not req.future.done():
+                            req.future.set_exception(CommunicationError("reservation no longer valid", False))
+                        continue
                 self._active = req
                 req.accepted = True
             try:
@@ -190,6 +254,15 @@ class ArmCommunication:
                     if req.kind not in ("stop", "disconnect") and not (
                             isinstance(result, MotionOutcome) and result.status is MotionStatus.FAILED):
                         self._check_locked(req)
+                    if self.interlock is not None and req.reservation is not None:
+                        if req.kind == "submit":
+                            self.interlock.finish_command(req.reservation, resolution="UNRESOLVED", token=result)
+                        elif req.kind == "completion":
+                            resolution = "RESOLVED" if isinstance(result, MotionOutcome) and result.status is MotionStatus.COMPLETED else "NO_EFFECT"
+                            self.interlock.finish_command(req.reservation, resolution=resolution,
+                                                          token=req.reservation.command_token)
+                        else:
+                            self.interlock.finish_command(req.reservation, resolution="RESOLVED")
                     if not req.future.done():
                         req.future.set_result(result)
             except Exception as exc:
@@ -205,6 +278,11 @@ class ArmCommunication:
                             req.future.set_result(self._stop_result)
                     else:
                         error = exc if isinstance(exc, CommunicationError) else CommunicationError("backend operation failed", req.accepted)
+                        if self.interlock is not None and req.reservation is not None:
+                            if error.acceptance_unknown and req.kind == "submit" and self._command is not None:
+                                self.interlock.finish_command(req.reservation, resolution="UNRESOLVED", token=self._command.token)
+                            elif not error.acceptance_unknown:
+                                self.interlock.finish_command(req.reservation, resolution="NO_EFFECT")
                         self._fail_locked(error.reason, error.acceptance_unknown)
                         if not req.future.done():
                             req.future.set_exception(error)
@@ -215,7 +293,7 @@ class ArmCommunication:
                         self._stop_request = None
                     self._cv.notify_all()
 
-    def connect(self):
+    def connect(self, *, ticket=None):
         def perform(req):
             with self._cv:
                 self._check_locked(req)
@@ -223,15 +301,22 @@ class ArmCommunication:
                     raise CommunicationError("already connected", False)
                 session = uuid4().hex
                 self._session = session
+                self._pose_epoch = uuid4().hex
+                self._pose_sequence = -1
             result = self.backend.connect(session, req.deadline)
             with self._cv:
                 self._check_locked(req)
                 if result is not True:
                     raise CommunicationError("connection refused or invalid response", result is not False)
                 self._connected = True
+                if self.interlock is not None:
+                    self.interlock.bind_session(session)
             return True
         try:
-            return self._request(perform, "connect")
+            if self.interlock is None:
+                return self._request(perform, "connect")
+            from system.motion_interlock import CommandKind
+            return self._request(perform, "connect", ticket=ticket, operation=CommandKind.CONNECT)
         except CommunicationError as exc:
             with self._cv:
                 self._latch_locked(exc.reason, exc.acceptance_unknown)
@@ -263,23 +348,66 @@ class ArmCommunication:
             raise CommunicationError("invalid or disconnected observation", True)
         return obs
 
-    def read_pose(self):
+    def read_pose(self, *, ticket=None):
         def perform(req):
             obs = self._observe(req)
             if obs.status.pose is None:
                 raise CommunicationError("pose unknown", True)
             return obs.status.pose
-        return self._request(perform, "pose")
+        if self.interlock is None:
+            return self._request(perform, "pose")
+        from system.motion_interlock import CommandKind
+        return self._request(perform, "pose", ticket=ticket, operation=CommandKind.READ_POSE)
 
-    def read_status(self):
+    def read_pose_evidence(self, *, ticket):
+        if self.interlock is None:
+            raise CommunicationError("pose evidence requires integrated mode", False)
+        from system.motion_interlock import CommandKind, PoseEvidence
+        def perform(req):
+            obs = self._observe(req)
+            if obs.status.pose is None:
+                raise CommunicationError("pose unknown", True)
+            now = self.clock()
+            self._pose_sequence += 1
+            ticket_deadline = self.interlock.ticket_deadline(ticket)
+            evidence = PoseEvidence(uuid4().hex, obs.status.pose, obs.session_id, obs.observed_at,
+                min(obs.observed_at + self.status_ttl, ticket_deadline or req.deadline, req.deadline),
+                self.interlock.environment_revision, self._pose_epoch, self._pose_sequence)
+            if not self.interlock.publish_pose_evidence(evidence, publisher=self):
+                raise CommunicationError("pose evidence rejected", True)
+            return evidence
+        return self._request(perform, "pose_evidence", ticket=ticket, operation=CommandKind.READ_POSE)
+
+    def read_status(self, *, ticket=None):
         try:
-            return self._request(lambda req: self._observe(req).status, "status")
+            if self.interlock is None:
+                return self._request(lambda req: self._observe(req).status, "status")
+            from system.motion_interlock import CommandKind
+            return self._request(lambda req: self._observe(req).status, "status", ticket=ticket,
+                                 operation=CommandKind.READ_STATUS)
         except CommunicationError:
             with self._cv:
                 connected = self._connected and not self._quarantined
             return DeviceStatus(connected, None, DeviceMotion.UNKNOWN, None)
 
-    def _submit(self, segment):
+    def read_status_evidence(self, *, ticket, context):
+        """Integrated-only monitor read; failure propagates and never fabricates a status."""
+        if self.interlock is None:
+            raise CommunicationError("status evidence requires integrated mode", False)
+        from system.motion_interlock import CommandKind
+        if ticket != context.ticket:
+            raise CommunicationError("monitor ticket mismatch", False)
+        def perform(req):
+            obs = self._observe(req)
+            evidence = self.interlock.publish_status_evidence(context, req.reservation.reservation_id,
+                                                              obs.status, obs.observed_at, publisher=self)
+            if evidence is None:
+                raise CommunicationError("status evidence rejected", True)
+            return evidence
+        return self._request(perform, "status_evidence", context.deadline, ticket=ticket,
+                             operation=CommandKind.READ_STATUS)
+
+    def _submit(self, segment, *, ticket=None, authorization=None):
         with self._cv:
             if self._command is not None or any(r.kind == "submit" for r in self._queue) or (
                     self._active is not None and self._active.kind == "submit"):
@@ -305,18 +433,23 @@ class ArmCommunication:
                         self._command = None
                     raise CommunicationError("command rejected or response unknown", accepted is not False)
             return token
-        return self._request(perform, "submit")
+        if self.interlock is None:
+            return self._request(perform, "submit")
+        from system.motion_interlock import CommandKind
+        operation = CommandKind.MOVE if segment is not None else CommandKind.SETTING
+        return self._request(perform, "submit", ticket=ticket, operation=operation,
+                             segment=segment, authorization=authorization)
 
-    def send_move(self, segment):
+    def send_move(self, segment, *, ticket=None, segment_authorization=None):
         if type(segment) is not MotionSegment:
             raise TypeError("segment must be MotionSegment")
-        return self._submit(segment)
+        return self._submit(segment, ticket=ticket, authorization=segment_authorization)
 
-    def send_mock_setting(self):
+    def send_mock_setting(self, *, ticket=None):
         """Logical setting command only; no real speed values or wire command."""
-        return self._submit(None)
+        return self._submit(None, ticket=ticket)
 
-    def read_completion(self, token):
+    def read_completion(self, token, *, ticket=None):
         if type(token) is not CommandToken:
             raise TypeError("token must be CommandToken")
         with self._cv:
@@ -327,7 +460,8 @@ class ArmCommunication:
         def perform(req):
             start = self.clock()
             with self._cv:
-                if self._command != cmd or not self.permit.valid(cmd.generation):
+                permit_ok = self.permit.valid(cmd.generation) if self.permit is not None else self.interlock.validate(req.reservation.ticket, req.reservation.operation)
+                if self._command != cmd or not permit_ok:
                     raise CommunicationError("command no longer current", True)
             evidence = self.backend.completion(token, req.deadline)
             self._check(req)
@@ -355,14 +489,19 @@ class ArmCommunication:
                     raise CommunicationError("invalid pose predicate", True)
             with self._cv:
                 self._check_locked(req)
-                if not self.permit.valid(cmd.generation) or self.clock() >= cmd.deadline:
+                permit_ok = self.permit.valid(cmd.generation) if self.permit is not None else self.interlock.validate(req.reservation.ticket, req.reservation.operation)
+                if not permit_ok or self.clock() >= cmd.deadline:
                     raise CommunicationError("command expired or revoked", True)
                 if evidence.status is MotionStatus.COMPLETED and match:
                     self._command = None
                     return MotionOutcome(MotionStatus.COMPLETED)
             return MotionOutcome(MotionStatus.PENDING)
         try:
-            return self._request(perform, "completion", cmd.deadline)
+            if self.interlock is None:
+                return self._request(perform, "completion", cmd.deadline)
+            from system.motion_interlock import CommandKind
+            return self._request(perform, "completion", cmd.deadline, ticket=ticket,
+                                 operation=CommandKind.COMPLETION, command_token=token)
         except CommunicationError as exc:
             return MotionOutcome(MotionStatus.UNKNOWN, exc.reason)
 
@@ -418,8 +557,9 @@ class ArmCommunication:
     def disconnect(self):
         # Disconnect is a management operation after a confirmed stop, not a normal motion command.
         with self._cv:
+            prohibited = self.permit.blocked if self.permit is not None else self.interlock.fault_reason is not None
             if (self._stop_result is None or self._stop_result.confirmation is not StopConfirmation.CONFIRMED
-                or self._command is not None or self._quarantined or not self.permit.blocked):
+                or self._command is not None or self._quarantined or not prohibited):
                 raise CommunicationError("safe disconnect conditions not established", False)
             if not self._connected:
                 return
@@ -434,7 +574,8 @@ class ArmCommunication:
                         raise CommunicationError("disconnect deadline expired", True)
                     self._connected = False
                 return None
-            req = _Request(self.permit.generation,self.clock()+self.deadlines.communication,perform,Future(),"disconnect")
+            generation = self.permit.generation if self.permit is not None else self.interlock.generation
+            req = _Request(generation,self.clock()+self.deadlines.communication,perform,Future(),"disconnect")
             self._stop_request = req
             self._cv.notify_all()
         try:

@@ -5,6 +5,7 @@
 | v0.5設計資料 | T01レビュー完了 | 文書レビュー済み。Mermaid描画未検証 |
 | MD-01〜40 | 成功 | T02検証：40件成功、失敗0、スキップ0（下記記録） |
 | T04通信境界・モック | 成功 | AC-01〜38、MC-01〜05、MD-01〜40成功。ACは3回実行 |
+| T05仮想可動範囲・統括排他・安全管理 | 成功 | WS-01〜28、IL-01〜37、SM-01〜31、MD/AC/MC回帰。IL/SM競合スイート各3回反復 |
 | 実機通信・実機検証 | 未実行 | T04範囲外。実機バックエンド未実装 |
 記録時は日付、ブランチ・コミット、対象テストID、環境、コマンド、成功/失敗/スキップ件数、失敗理由、実機有無を追記する。未実行を成功扱いしない。公開リポジトリなので個人情報やPC固有パス・秘密を記録しない。
 T01初回レビュー（Codex報告）：要求消失なし、重大1・重要2・軽微1。Mermaid目視のみ、描画未検証。修正案追補後のCodex再レビュー実施（対象3d6da64）：T02開始可能。Mermaid目視のみ、レンダラー未検証。IT-13〜20未実行。
@@ -32,3 +33,14 @@ T05初回設計レビュー（Codex報告、7e14ac5）：重大2・重要2。修
 T05再レビュー（Codex報告、3d20532）：3件解消、監視API残存1件。StatusEvidence契約追補、SM-26〜31追加。新規96仕様、既存回帰83。限定差分レビュー・実装・テスト実行は未実施。
 
 T05最終限定レビュー（Codex報告61de4f5）：残存指摘解消、実装開始可。軽微2件を既存テスト条件へ追加。実装・テスト実行は未実施。
+
+## T05実装・検証（2026-12-01）
+対象：feature/t05-workspace-safety、ベース0ea5ff3e306c85948ccbb235d049a682b3c2f248。Anaconda plant-shuttle、Python 3.14.10（sys.executableを確認）。各ファイルを個別に実行：
+実行ファイルは指定環境の `python.exe` を絶対指定した。公開記録からは個人PC固有のパスを省略。
+- `python -m unittest discover -s tests -p test_arm_models.py -v`：40成功、0失敗、0スキップ（MD-01〜40）
+- `python -m unittest discover -s tests -p test_arm_communication.py -v`：38成功、0失敗、0スキップ（AC-01〜38）
+- `python -m unittest discover -s tests -p test_mock_communication.py -v`：5成功、0失敗、0スキップ（MC-01〜05）
+- `python -m unittest discover -s tests -p test_workspace.py -v`：28成功、0失敗、0スキップ（WS-01〜28）
+- `python -m unittest discover -s tests -p test_motion_interlock.py -v`：37成功、0失敗、0スキップ（IL-01〜37）
+- `python -m unittest discover -s tests -p test_safety_manager.py -v`：35成功、0失敗、0スキップ（SM-01〜31と追加統合4件）
+仕様IDは179項目（T05新規96、回帰83）。一回の最終6スイート実行は183テストメソッド成功。T05競合スイートIL37件・SM35件をそれぞれ追加で3回反復し、各回成功。有限Event/Barrier待ち・joinを使用。競合反復を含む追加実行は216メソッド成功。IT-09は排他grant競合、IT-13/14は統括連携worker前後の失効、IT-15/16/17はAC-24/25/28およびIL-20、IT-18はSM-15で論理モック境界を確認。実機接続・操作、AGV通信、物理停止保証、T06/T08統合は未検証。

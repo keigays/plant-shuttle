@@ -1,5 +1,5 @@
 # T07 受粉経路の詳細設計案
-基準はT06実装マージ 86caacc。対象は1輪分のモック経路生成・実行結果の解釈。設計レビュー前。コード・試験は未実装。
+基準はT06実装マージ 86caacc。対象は1輪分のモック経路生成・実行結果の解釈。モック実装・試験済み。実測は末尾参照。
 
 ## 責任と入力
 arm/pollination.py の Pollination が FlowerTarget.position（アーム基準mm）、現在の機器指令姿勢、校正済み固定姿勢用オフセット、仮想設定から MotionPath を生成する。入力検証と生成はI/Oなし。execute は現行POLLINATION券を受け、T06の execute_path(path, ticket=ticket) に全区間を一括で渡す。経路可否・停止・期限・逐次再判定はT06、花ID順序・バッチ中断・待機帰還はT08が担当する。
@@ -35,3 +35,6 @@ PathExecution.resultsを入力区間と順に対応させる。POLLEN_CONTACTま
 
 ## 実装前自己レビュー
 旧計画の姿勢流用を避け、実行入口execute(target, *, ticket)で現在姿勢をT06から取得し直して生成する。generate_pathは純粋計画用。固定工具姿勢rと現在rは一致を必須とする。結果は既存PollinationMotionOutcomeと詳細PathExecutionを内部の不変な組にし、公開ArmManager契約は維持する。送信前の設定エラー・無効券は例外で拒否。外周点数はモックで単一点、周回方向は角度増加方向を採用。実機値への転用は未承認。補間は1周3区間以上、全体の分割数に明示上限を設ける。独立レビュー未実施。
+
+## T07 モック実測・完了判定（2026-12-02）
+対象 `3d4139eac7edef7c0d5f70ba4fce24f46d5b9ab0`。ユーザー提供のWindows / Anaconda plant-shuttle / Python 3.14.10ログを確認。`unittest discover -s tests -p <filename> -v` で12ファイル301件成功。追加反復はP07 7、AC38、IL37、SM44、Controller統合44、close21を各3回実行し573件成功。計874件、30実行すべてOK・ExitCode 0。P07-01〜07は補正・接近と退避・入力拒否・事前拒否・接触受理可能性・統合正常系・途中失敗分類を確認。自己レビューでマージを妨げる未解決指摘なし。独立レビュー、実機の物理接触・受粉効果は未検証。

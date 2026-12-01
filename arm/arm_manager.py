@@ -16,11 +16,14 @@ class ArmManager:
         self.pollination = pollination
         self.controller = pollination.controller
         self.interlock = self.controller.interlock
+        self._closed = False
         self._gate = Lock()
         self._state = ArmState.DISCONNECTED
 
     def get_state(self):
         with self.interlock.sync_lock:
+            if self._closed:
+                return ArmState.DISCONNECTED
             if self.interlock.fault_reason is not None:
                 return ArmState.STOPPED if self._state is ArmState.STOPPED else ArmState.FAULT
             if self._state is ArmState.STANDBY and not self.is_standby_confirmed():
@@ -33,7 +36,11 @@ class ArmManager:
     def _stop(self, reason):
         detail = self.controller.safety.request_stop(reason)
         with self.interlock.sync_lock:
-            ok = detail.requested and detail.confirmation is StopConfirmation.CONFIRMED
+            ledger = self.interlock.snapshot()
+            comm = self.controller.communication
+            ok = (detail.requested and detail.confirmation is StopConfirmation.CONFIRMED
+                  and not (ledger.reservations or ledger.accepted or ledger.unresolved
+                           or comm.worker_busy or comm.quarantined or comm.active_command is not None))
             self._state = ArmState.STOPPED if ok else ArmState.FAULT
             return OperationResult(ok, self._state, detail.reason or reason)
 
@@ -43,6 +50,8 @@ class ArmManager:
     def _grant(self, kind):
         with self.interlock.sync_lock:
             state = self.get_state()
+            if self._closed:
+                return None
             if kind is OperationKind.INITIALIZE:
                 if state is not ArmState.DISCONNECTED:
                     return None
@@ -91,6 +100,7 @@ class ArmManager:
         try:
             result = self.controller.close()
             with self.interlock.sync_lock:
+                self._closed = self._closed or result.ok
                 if result.ok or self.interlock.fault_reason is not None:
                     self._state = result.state
                 return OperationResult(result.ok, self.get_state(), result.reason)

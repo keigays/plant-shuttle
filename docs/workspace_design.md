@@ -20,3 +20,5 @@ arm/workspace.py、tests/test_workspace.py。WorkspaceChecker(policy: WorkspaceP
 POLLEN_CONTACT/STROKEでも検査を省略しない。仮想障害物は全て接触禁止。将来の許可接触対象、工具部分、範囲、速度・力・花形状は別途決定。工具オフセットはPollinationの責務。
 ## ゲート
 T06/T07で再判定と補正済み経路、T08で花別結果分類を検証。T09以前に座標基準・運動モード・関節限界・工具/リンク/障害物形状・余裕・精度・許可接触条件を確定し、実機用判定器を別途設計・検証・承認する。T05のALLOWEDは仮想モデル内に限る。
+## T05レビュー追補：区間承認への接続
+WorkspaceCheckerのPathDecisionは純粋な判定結果のまま変更しない。区間承認発行器は最新PoseEvidenceから1区間のMotionPathを作り、check_pathをロック外で実行。ALLOWEDのみ、判定前後の券・環境・policy revision・最新姿勢証拠の一致を共有ロックで確認し、MotionInterlockへ一回限りのSegmentAuthorizationを登録する。対象segment（姿勢・速度・phase）、開始姿勢証拠ID/時刻/セッション/epoch、券・環境・policy revision、期限を固定。判定途中の更新・失効・期限切れで登録拒否。承認の消費・予約・受付は safety_manager_design.md の具体APIを正とする。任意のPathDecisionを実行許可として受け取らない。T05では発行器の仮想接続をテスト、T06で上位制御を接続。

@@ -1,4 +1,4 @@
-"""Synchronous, mock-only arm operation coordinator (T06)."""
+"""Synchronous mock-only controller; system owns all motion permits."""
 from dataclasses import dataclass
 import math
 from threading import Lock, Event
@@ -6,17 +6,24 @@ from time import monotonic
 
 from arm.models import (Pose, MotionPath, MotionSegment, PathDecision, PathStatus,
                         MotionOutcome, MotionStatus, OperationResult, ArmState,
-                        DeviceMotion, StopConfirmation)
+                        MotionPhase, DeviceMotion, StopConfirmation)
 from arm.communication_backend import CommunicationError
-from arm.workspace import SegmentAuthorizationIssuer
-from system.motion_interlock import (MotionInterlock, MotionOwner, OperationKind,
-                                     CommandKind, PermitTicket)
+from arm.arm_communication import ArmCommunication
+from arm.safety_manager import SafetyManager
+from arm.workspace import WorkspaceChecker, SegmentAuthorizationIssuer
+from system.motion_interlock import MotionInterlock, MotionOwner, OperationKind, CommandKind, PermitTicket
 
 
 def _finite_positive(value, name):
-    if isinstance(value, bool) or not isinstance(value, (float, int)) or not math.isfinite(value) or value <= 0:
+    if type(value) not in (int, float):
+        raise TypeError(f"{name} must be a number")
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite") from exc
+    if not math.isfinite(result) or result <= 0:
         raise ValueError(f"{name} must be finite and positive")
-    return float(value)
+    return result
 
 
 @dataclass(frozen=True)
@@ -30,11 +37,15 @@ class ControllerPolicy:
     max_polls: int
 
     def __post_init__(self):
-        if self.mock_only is not True or type(self.standby_pose) is not Pose:
-            raise ValueError("mock-only policy and standby Pose required")
-        for n in ("standby_speed", "operation_timeout", "poll_interval", "standby_proof_ttl"):
-            object.__setattr__(self, n, _finite_positive(getattr(self, n), n))
-        if self.poll_interval >= self.operation_timeout or type(self.max_polls) is not int or self.max_polls <= 0:
+        if type(self.mock_only) is not bool or type(self.standby_pose) is not Pose:
+            raise TypeError("mock_only and standby_pose types invalid")
+        if self.mock_only is not True:
+            raise ValueError("mock-only policy required")
+        for name in ("standby_speed", "operation_timeout", "poll_interval", "standby_proof_ttl"):
+            object.__setattr__(self, name, _finite_positive(getattr(self, name), name))
+        if type(self.max_polls) is not int:
+            raise TypeError("max_polls must be int")
+        if self.poll_interval >= self.operation_timeout or self.max_polls <= 0:
             raise ValueError("invalid polling policy")
 
 
@@ -45,13 +56,17 @@ class SegmentExecution:
     acceptance_may_have_occurred: bool
 
     def __post_init__(self):
-        if type(self.decision) is not PathDecision or type(self.outcome) is not MotionOutcome or type(self.acceptance_may_have_occurred) is not bool:
+        if (type(self.decision) is not PathDecision or type(self.outcome) is not MotionOutcome or
+                type(self.acceptance_may_have_occurred) is not bool):
             raise TypeError("invalid segment result")
-        if self.outcome.status is MotionStatus.PENDING:
-            raise ValueError("PENDING is not a terminal result")
-        if self.decision.status is not PathStatus.ALLOWED and self.acceptance_may_have_occurred:
-            raise ValueError("rejected path cannot have been accepted")
-        if self.outcome.status is MotionStatus.COMPLETED and (self.decision.status is not PathStatus.ALLOWED or not self.acceptance_may_have_occurred):
+        status, decision = self.outcome.status, self.decision.status
+        if status is MotionStatus.PENDING:
+            raise ValueError("PENDING is not terminal")
+        if decision is not PathStatus.ALLOWED:
+            expected = MotionStatus.UNKNOWN if decision is PathStatus.UNKNOWN else MotionStatus.FAILED
+            if self.acceptance_may_have_occurred or status is not expected:
+                raise ValueError("invalid rejected segment result")
+        if status is MotionStatus.COMPLETED and not self.acceptance_may_have_occurred:
             raise ValueError("completed movement must have been accepted")
 
 
@@ -59,189 +74,398 @@ class SegmentExecution:
 class PathExecution:
     preflight: PathDecision
     requested_count: int
-    results: tuple
+    results: tuple[SegmentExecution, ...]
     completed: bool
     reason: str
 
     def __post_init__(self):
-        if type(self.preflight) is not PathDecision or type(self.requested_count) is not int or self.requested_count <= 0:
-            raise ValueError("invalid path result")
-        if type(self.results) is not tuple or any(type(x) is not SegmentExecution for x in self.results):
-            raise TypeError("results must be a tuple of SegmentExecution")
-        if len(self.results) > self.requested_count or type(self.completed) is not bool or type(self.reason) is not str:
-            raise ValueError("invalid path result fields")
-        all_done = (self.preflight.status is PathStatus.ALLOWED and len(self.results) == self.requested_count and
-                    all(x.outcome.status is MotionStatus.COMPLETED for x in self.results))
-        if self.completed != all_done:
-            raise ValueError("completed must mean every requested segment completed")
+        if (type(self.preflight) is not PathDecision or type(self.requested_count) is not int or
+                type(self.results) is not tuple or any(type(x) is not SegmentExecution for x in self.results) or
+                type(self.completed) is not bool or type(self.reason) is not str):
+            raise TypeError("invalid path result type")
+        if self.requested_count <= 0 or len(self.results) > self.requested_count:
+            raise ValueError("invalid requested or result count")
         if self.preflight.status is not PathStatus.ALLOWED and self.results:
             raise ValueError("preflight rejection must have no results")
-        if not self.completed and not self.reason.strip():
-            raise ValueError("incomplete path requires reason")
+        if any(x.outcome.status is not MotionStatus.COMPLETED for x in self.results[:-1]):
+            raise ValueError("results must be a completed prefix and at most one terminal failure")
+        all_done = (self.preflight.status is PathStatus.ALLOWED and len(self.results) == self.requested_count and
+                    all(x.outcome.status is MotionStatus.COMPLETED for x in self.results))
+        if self.completed != all_done or (not self.completed and not self.reason.strip()):
+            raise ValueError("invalid path completion or reason")
+
+
+@dataclass
+class _Budget:
+    logical: float
+    real: float
+    polls: int = 0
 
 
 class ArmController:
     def __init__(self, communication, workspace, safety, interlock, *, policy, clock, wait_interval=None):
-        if type(interlock) is not MotionInterlock or communication.interlock is not interlock or safety.interlock is not interlock:
-            raise ValueError("components must share MotionInterlock")
-        if communication.sync_lock is not interlock.sync_lock or safety.communication is not communication:
-            raise ValueError("components must share communication lock")
-        if type(policy) is not ControllerPolicy or not callable(clock):
-            raise TypeError("policy and clock required")
+        if (type(interlock) is not MotionInterlock or type(communication) is not ArmCommunication or
+                type(safety) is not SafetyManager or type(workspace) is not WorkspaceChecker or
+                type(policy) is not ControllerPolicy or not callable(clock)):
+            raise TypeError("invalid controller dependencies")
+        if (communication.interlock is not interlock or safety.interlock is not interlock or
+                safety.communication is not communication or communication.sync_lock is not interlock.sync_lock or
+                clock is not interlock.clock or clock is not communication.clock or clock is not safety.clock):
+            raise ValueError("components must share interlock, lock and clock")
+        if workspace.policy is None or workspace.policy.mock_only is not True or workspace.policy.revision != interlock.policy_revision:
+            raise ValueError("current mock workspace policy required")
+        if wait_interval is not None and not callable(wait_interval):
+            raise TypeError("mock wait callback must be callable")
         self.communication, self.workspace, self.safety, self.interlock = communication, workspace, safety, interlock
         self.policy, self.clock = policy, clock
-        if clock is not interlock.clock or clock is not communication.clock or clock is not safety.clock:
-            raise ValueError("components must share one monotonic clock")
-        interlock.configure_arm_standby(policy.standby_pose, policy.standby_proof_ttl)
         self.issuer = SegmentAuthorizationIssuer(interlock, workspace)
+        interlock.configure_arm_standby(policy.standby_pose, policy.standby_proof_ttl)
         self._gate = Lock()
         self._closed = False
         self._close_failed = False
         self._stop = Event()
         self._wait = wait_interval
+        # Notification does not perform I/O or acquire the operation gate.
+        interlock.subscribe_stop_event(self._stop)
 
-    def _deadline(self):
-        return self.clock() + self.policy.operation_timeout, monotonic() + self.policy.operation_timeout
+    def _budget(self):
+        return _Budget(self.clock()+self.policy.operation_timeout, monotonic()+self.policy.operation_timeout)
 
-    def _check_time(self, deadline, real_deadline, polls):
-        if polls >= self.policy.max_polls or self.clock() >= deadline or monotonic() >= real_deadline:
+    def _check_time(self, budget):
+        if self.clock() >= budget.logical or monotonic() >= budget.real:
             raise TimeoutError("controller operation deadline expired")
 
-    def _pose(self, ticket, deadline):
-        return self.communication.read_pose_evidence(ticket=ticket, deadline=deadline)
+    def _io(self, budget):
+        self._check_time(budget)
+        return {"deadline": budget.logical, "real_deadline": budget.real}
+
+    def _current(self, ticket, operation):
+        return (type(ticket) is PermitTicket and ticket.owner is MotionOwner.ARM and
+                self.interlock.validate(ticket, operation))
+
+    def _require(self, ticket, operation, budget):
+        self._check_time(budget)
+        if self._stop.is_set() or not self._current(ticket, operation):
+            raise CommunicationError("controller permit lost or stopped", False)
+
+    def _unavailable(self):
+        return self._closed or self._close_failed or self.interlock.arm_closing
+
+    def _stop_failure(self, ticket, reason):
+        """Do not let an obsolete caller revoke a healthy replacement owner."""
+        with self.interlock.sync_lock:
+            current = self.interlock.current_ticket()
+            if self.interlock.fault_reason is None:
+                if type(ticket) is not PermitTicket or ticket.owner is not MotionOwner.ARM or current != ticket:
+                    return ArmState.FAULT
+                # Atomic ownership check and revoke; callback only schedules work.
+                self.interlock.revoke(reason)
+        stop = self.safety.request_stop(reason)
+        with self.interlock.sync_lock:
+            snap = self.interlock.snapshot()
+            return (ArmState.STOPPED if stop.confirmation is StopConfirmation.CONFIRMED and
+                    not (snap.reservations or snap.accepted or snap.unresolved or
+                         self.communication.quarantined or self.communication.active_command is not None or
+                         self.communication.worker_busy) else ArmState.FAULT)
+
+    def _failed_operation(self, ticket, reason):
+        return OperationResult(False, self._stop_failure(ticket, reason), reason)
+
+    def _pose(self, ticket, budget):
+        self._require(ticket, CommandKind.READ_POSE, budget)
+        return self.communication.read_pose_evidence(ticket=ticket, **self._io(budget))
+
+    def _decision(self, path, pose):
+        decision = self.workspace.check_path(path, pose)
+        if type(decision) is not PathDecision:
+            raise CommunicationError("invalid workspace decision", False)
+        return decision
+
+    def _match(self, target, observed):
+        match = self.communication.pose_matches(target, observed)
+        if type(match) is not bool:
+            raise CommunicationError("invalid pose predicate", False)
+        return match
+
+    def _stopped_observations(self, ticket, budget, target=None):
+        p = self._pose(ticket, budget)
+        if not self.safety.monitor(ticket=ticket, **self._io(budget)):
+            raise CommunicationError("safety monitor failed after stopped pose", False)
+        q = self.interlock.latest_status_evidence()
+        if (q is None or q.status.motion is not DeviceMotion.STOPPED or
+                q.status.fault is not False or q.status.pose is None):
+            raise CommunicationError("stopped status not established", False)
+        snap = self.interlock.snapshot()
+        if target is not None and not (self._match(target,p.pose) and self._match(target,q.status.pose)):
+            raise CommunicationError("stopped target mismatch", False)
+        with self.interlock.sync_lock:
+            self._require(ticket, CommandKind.READ_STATUS, budget)
+            now = self.clock()
+            if (snap != self.interlock.snapshot() or p is not self.interlock.latest_pose_evidence() or
+                    q is not self.interlock.latest_status_evidence() or q.ticket != ticket or
+                    p.session_id != self.interlock.session_id() or q.session_id != p.session_id or
+                    not p.observed_at <= q.observed_at <= now < min(p.valid_until,q.valid_until) or
+                    snap.reservations or snap.accepted or snap.unresolved or self.communication.worker_busy or
+                    self.communication.quarantined or self.communication.fault_latched):
+                raise CommunicationError("stopped observation changed or expired", False)
+        return p,q,snap
+
+    @staticmethod
+    def _rejected(reason):
+        d = PathDecision(PathStatus.UNKNOWN, reason)
+        return SegmentExecution(d, MotionOutcome(MotionStatus.UNKNOWN, reason), False)
+
+    @staticmethod
+    def _geometric(decision):
+        return decision.status in (PathStatus.UNREACHABLE, PathStatus.UNSAFE)
+
+    @staticmethod
+    def _reason(exc):
+        return getattr(exc,"reason",None) or str(exc) or "controller operation failed"
 
     def get_pose(self, *, ticket):
-        if self._closed or self._close_failed:
-            raise CommunicationError("controller closed or close failed", False)
-        if not self.interlock.validate(ticket, CommandKind.READ_POSE):
-            raise CommunicationError("pose ticket invalid", False)
-        return self._pose(ticket, self.clock()+self.policy.operation_timeout).pose
+        if not self._gate.acquire(False):
+            raise CommunicationError("controller busy", False)
+        try:
+            if self._unavailable() or not self._current(ticket,CommandKind.READ_POSE):
+                raise CommunicationError("pose request refused", False)
+            budget = self._budget()
+            p = self._pose(ticket,budget)
+            with self.interlock.sync_lock:
+                self._require(ticket,CommandKind.READ_POSE,budget)
+                if p is not self.interlock.latest_pose_evidence() or self.clock() >= p.valid_until:
+                    raise CommunicationError("pose evidence stale",False)
+                return p.pose
+        except Exception as exc:
+            if self._current(ticket,CommandKind.READ_POSE) or self.interlock.fault_reason is not None:
+                self._stop_failure(ticket,self._reason(exc))
+            raise CommunicationError(self._reason(exc),False) from exc
+        finally:
+            self._gate.release()
 
     def check_path(self, path, *, ticket):
-        if self._closed or self._close_failed:
-            return PathDecision(PathStatus.UNKNOWN, "controller closed or close failed")
-        if type(path) is not MotionPath or not self.interlock.validate(ticket, CommandKind.READ_POSE):
-            return PathDecision(PathStatus.UNKNOWN, "invalid path or ticket")
-        return self.workspace.check_path(path, self.get_pose(ticket=ticket))
-
-    def _move(self, segment, ticket, deadline, real_deadline):
-        polls = 0
+        if not self._gate.acquire(False):
+            return PathDecision(PathStatus.UNKNOWN,"controller busy")
         try:
-            start = self._pose(ticket, deadline)
-            decision = self.workspace.check_path(MotionPath((segment,)), start.pose)
-            if decision.status is not PathStatus.ALLOWED:
-                return SegmentExecution(decision, MotionOutcome(MotionStatus.FAILED, decision.reason or decision.status.value), False)
-            auth = self.issuer.issue(ticket, start, segment, valid_until=min(deadline, start.valid_until))
-            if auth is None:
-                return SegmentExecution(PathDecision(PathStatus.UNKNOWN, "segment authorization unavailable"), MotionOutcome(MotionStatus.UNKNOWN, "segment authorization unavailable"), False)
-            token = self.communication.send_move(segment, ticket=ticket, segment_authorization=auth, deadline=deadline)
-            while True:
-                self._check_time(deadline, real_deadline, polls)
-                if not self.safety.monitor(deadline=deadline):
-                    raise CommunicationError("safety monitor failed", True)
-                outcome = self.communication.read_completion(token, ticket=ticket, deadline=deadline)
-                polls += 1
-                if outcome.status is MotionStatus.COMPLETED:
-                    final = self._pose(ticket, deadline)
-                    if final.pose != segment.command_pose:
-                        raise CommunicationError("completed pose mismatch", True)
-                    return SegmentExecution(decision, outcome, True)
-                if outcome.status in (MotionStatus.FAILED, MotionStatus.UNKNOWN):
-                    return SegmentExecution(decision, outcome, True)
-                self._wait_once(deadline, real_deadline)
+            if type(path) is not MotionPath or self._unavailable() or not self._current(ticket,CommandKind.READ_POSE):
+                return PathDecision(PathStatus.UNKNOWN,"path request refused")
+            budget = self._budget()
+            p = self._pose(ticket,budget)
+            snap = self.interlock.snapshot()
+            d = self._decision(path,p.pose)
+            with self.interlock.sync_lock:
+                self._require(ticket,CommandKind.READ_POSE,budget)
+                if snap != self.interlock.snapshot() or self.clock() >= p.valid_until:
+                    raise CommunicationError("diagnostic proof changed",False)
+            if d.status is PathStatus.UNKNOWN:
+                self._stop_failure(ticket,d.reason)
+            return d
         except Exception as exc:
-            self.safety.request_stop(getattr(exc, "reason", str(exc)) or "controller operation failed")
-            unknown = bool(getattr(exc, "acceptance_unknown", False)) or 'token' in locals()
-            status = MotionStatus.UNKNOWN if unknown else MotionStatus.FAILED
-            return SegmentExecution(locals().get("decision", PathDecision(PathStatus.UNKNOWN, "execution failed")),
-                                    MotionOutcome(status, str(exc) or "execution failed"), unknown)
+            self._stop_failure(ticket,self._reason(exc))
+            return PathDecision(PathStatus.UNKNOWN,self._reason(exc))
+        finally:
+            self._gate.release()
 
-    def _wait_once(self, deadline, real_deadline):
-        if self._stop.is_set():
-            raise CommunicationError("stop requested", True)
-        duration = min(self.policy.poll_interval, max(0, deadline-self.clock()), max(0, real_deadline-monotonic()))
-        if self._wait:
-            self._wait(duration, self._stop)
-        else:
+    def _wait_once(self, ticket, budget):
+        self._require(ticket,CommandKind.COMPLETION,budget)
+        duration = min(self.policy.poll_interval,budget.logical-self.clock(),budget.real-monotonic())
+        if duration <= 0:
+            raise TimeoutError("controller operation deadline expired")
+        if self._wait is None:
             self._stop.wait(duration)
-        if self._stop.is_set():
-            raise CommunicationError("stop requested", True)
+        else:
+            # Explicit, finite, mock-only test hook (never a real-device callback).
+            self._wait(duration,self._stop)
+        self._require(ticket,CommandKind.COMPLETION,budget)
+
+    def _poll(self, token, ticket, budget):
+        while True:
+            self._require(ticket,CommandKind.COMPLETION,budget)
+            if budget.polls >= self.policy.max_polls:
+                raise TimeoutError("controller poll budget exhausted")
+            budget.polls += 1
+            if not self.safety.monitor(ticket=ticket,**self._io(budget)):
+                raise CommunicationError("safety monitor failed",True)
+            outcome = self.communication.read_completion(token,ticket=ticket,**self._io(budget))
+            if type(outcome) is not MotionOutcome:
+                raise CommunicationError("invalid completion result",True)
+            if outcome.status is not MotionStatus.PENDING:
+                return outcome
+            self._wait_once(ticket,budget)
+
+    def _move(self, segment, ticket, budget):
+        decision = PathDecision(PathStatus.UNKNOWN,"movement not evaluated")
+        submitted = False
+        accepted = False
+        try:
+            self._require(ticket,CommandKind.MOVE,budget)
+            start = self._pose(ticket,budget)
+            snap = self.interlock.snapshot()
+            decision = self._decision(MotionPath((segment,)),start.pose)
+            with self.interlock.sync_lock:
+                self._require(ticket,CommandKind.MOVE,budget)
+                if snap != self.interlock.snapshot() or self.clock() >= start.valid_until:
+                    decision = PathDecision(PathStatus.UNKNOWN,"geometry proof changed")
+            if decision.status is not PathStatus.ALLOWED:
+                if decision.status is PathStatus.UNKNOWN:
+                    self._stop_failure(ticket,decision.reason)
+                return SegmentExecution(decision,MotionOutcome(
+                    MotionStatus.FAILED if self._geometric(decision) else MotionStatus.UNKNOWN,
+                    decision.reason),False)
+            auth = self.issuer.issue(ticket,start,segment,valid_until=min(budget.logical,start.valid_until))
+            if auth is None:
+                raise CommunicationError("segment authorization unavailable",False)
+            self._require(ticket,CommandKind.MOVE,budget)
+            kwargs = self._io(budget)
+            submitted = True
+            token = self.communication.send_move(segment,ticket=ticket,segment_authorization=auth,**kwargs)
+            accepted = True
+            outcome = self._poll(token,ticket,budget)
+            if outcome.status is not MotionStatus.COMPLETED:
+                self._stop_failure(ticket,outcome.reason)
+                return SegmentExecution(decision,outcome,True)
+            p,q,snap = self._stopped_observations(ticket,budget,segment.command_pose)
+            with self.interlock.sync_lock:
+                self._require(ticket,CommandKind.MOVE,budget)
+                if snap != self.interlock.snapshot() or self.clock() >= min(p.valid_until,q.valid_until):
+                    raise CommunicationError("completion publication proof changed",True)
+                return SegmentExecution(decision,outcome,True)
+        except Exception as exc:
+            reason = self._reason(exc)
+            unknown = accepted or (submitted and (not isinstance(exc,CommunicationError) or exc.acceptance_unknown))
+            self._stop_failure(ticket,reason)
+            if decision.status is not PathStatus.ALLOWED:
+                decision = PathDecision(PathStatus.UNKNOWN,reason)
+            status = MotionStatus.UNKNOWN if unknown or not submitted else MotionStatus.FAILED
+            return SegmentExecution(decision,MotionOutcome(status,reason),unknown)
 
     def move_to(self, segment, *, ticket):
-        if self._closed or self._close_failed:
-            d = PathDecision(PathStatus.UNKNOWN, "controller closed or close failed")
-            return SegmentExecution(d, MotionOutcome(MotionStatus.UNKNOWN, d.reason), False)
+        if type(segment) is not MotionSegment:
+            raise TypeError("segment must be MotionSegment")
         if not self._gate.acquire(False):
-            d=PathDecision(PathStatus.UNKNOWN,"controller busy")
-            return SegmentExecution(d,MotionOutcome(MotionStatus.UNKNOWN,"controller busy"),False)
+            return self._rejected("controller busy")
         try:
-            dl, rd=self._deadline(); return self._move(segment,ticket,dl,rd)
-        finally: self._gate.release()
+            if self._unavailable() or not self._current(ticket,CommandKind.MOVE):
+                return self._rejected("movement request refused")
+            return self._move(segment,ticket,self._budget())
+        finally:
+            self._gate.release()
 
     def execute_path(self, path, *, ticket):
         if type(path) is not MotionPath:
             raise TypeError("path must be MotionPath")
-        if self._closed or self._close_failed:
-            d = PathDecision(PathStatus.UNKNOWN, "controller closed or close failed")
-            return PathExecution(d, len(path.segments), (), False, d.reason)
+        count = len(path.segments)
         if not self._gate.acquire(False):
-            d=PathDecision(PathStatus.UNKNOWN,"controller busy"); return PathExecution(d,len(path.segments),(),False,d.reason)
+            d = PathDecision(PathStatus.UNKNOWN,"controller busy")
+            return PathExecution(d,count,(),False,d.reason)
+        pre = PathDecision(PathStatus.UNKNOWN,"path not evaluated")
+        results = []
         try:
-            dl,rd=self._deadline(); start=self._pose(ticket,dl)
-            pre=self.workspace.check_path(path,start.pose)
-            if pre.status is not PathStatus.ALLOWED: return PathExecution(pre,len(path.segments),(),False,pre.reason or pre.status.value)
-            results=[]
-            for seg in path.segments:
-                self._check_time(dl,rd,len(results))
-                result=self._move(seg,ticket,dl,rd); results.append(result)
+            if self._unavailable() or not self._current(ticket,CommandKind.MOVE):
+                return PathExecution(pre,count,(),False,"path request refused")
+            budget = self._budget()
+            start = self._pose(ticket,budget)
+            snap = self.interlock.snapshot()
+            pre = self._decision(path,start.pose)
+            with self.interlock.sync_lock:
+                self._require(ticket,CommandKind.MOVE,budget)
+                if snap != self.interlock.snapshot() or self.clock() >= start.valid_until:
+                    pre = PathDecision(PathStatus.UNKNOWN,"preflight proof changed")
+            if pre.status is not PathStatus.ALLOWED:
+                if pre.status is PathStatus.UNKNOWN:
+                    self._stop_failure(ticket,pre.reason)
+                return PathExecution(pre,count,(),False,pre.reason)
+            for segment in path.segments:
+                self._require(ticket,CommandKind.MOVE,budget)
+                result = self._move(segment,ticket,budget)
                 if result.outcome.status is not MotionStatus.COMPLETED:
-                    return PathExecution(pre,len(path.segments),tuple(results),False,result.outcome.reason)
-            return PathExecution(pre,len(path.segments),tuple(results),True,"")
+                    results.append(result)
+                    return PathExecution(pre,count,tuple(results),False,result.outcome.reason)
+                with self.interlock.sync_lock:
+                    # If final publication loses the race, keep earlier results,
+                    # but the just-finished segment is not certified completed.
+                    try:
+                        self._require(ticket,CommandKind.MOVE,budget)
+                    except Exception as exc:
+                        result = SegmentExecution(result.decision,MotionOutcome(MotionStatus.UNKNOWN,self._reason(exc)),True)
+                    results.append(result)
+                    if result.outcome.status is MotionStatus.COMPLETED and len(results)==count:
+                        return PathExecution(pre,count,tuple(results),True,"")
+                if result.outcome.status is not MotionStatus.COMPLETED:
+                    self._stop_failure(ticket,result.outcome.reason)
+                    return PathExecution(pre,count,tuple(results),False,result.outcome.reason)
         except Exception as exc:
-            d=PathDecision(PathStatus.UNKNOWN,"preflight failed")
-            return PathExecution(d,len(path.segments),(),False,str(exc) or "preflight failed")
-        finally: self._gate.release()
+            reason = self._reason(exc)
+            self._stop_failure(ticket,reason)
+            return PathExecution(pre,count,tuple(results),False,reason)
+        finally:
+            self._gate.release()
 
     def initialize(self, *, ticket):
-        if self._closed or self._close_failed:
-            return OperationResult(False, ArmState.DISCONNECTED if self._closed else ArmState.FAULT, "controller closed or close failed")
-        if not self._gate.acquire(False): return OperationResult(False,ArmState.FAULT,"controller busy")
+        if not self._gate.acquire(False):
+            return OperationResult(False,ArmState.BUSY,"controller busy")
         try:
-            dl,rd=self._deadline()
-            if ticket.kind is not OperationKind.INITIALIZE or not self.communication.connect(ticket=ticket,deadline=dl):
-                return OperationResult(False,ArmState.FAULT,self.communication.last_error().reason if self.communication.last_error() else "initialize rejected")
-            tok=self.communication.send_mock_setting(ticket=ticket,deadline=dl)
-            for n in range(self.policy.max_polls):
-                self._check_time(dl,rd,n)
-                if not self.safety.monitor(deadline=dl): raise CommunicationError("initialization monitor failed",True)
-                out=self.communication.read_completion(tok,ticket=ticket,deadline=dl)
-                if out.status is MotionStatus.COMPLETED: break
-                if out.status is not MotionStatus.PENDING: raise CommunicationError(out.reason or "setting failed",True)
-                self._wait_once(dl,rd)
-            else: raise TimeoutError("setting poll limit reached")
-            result=self._move_standby(ticket,dl,rd)
-            return OperationResult(result.ok, ArmState.STANDBY if result.ok else ArmState.FAULT,result.reason)
+            if (self._unavailable() or type(ticket) is not PermitTicket or
+                    ticket.kind is not OperationKind.INITIALIZE or not self._current(ticket,CommandKind.CONNECT)):
+                return OperationResult(False,ArmState.FAULT,"initialization request refused")
+            if self.interlock.connected:
+                return OperationResult(False,ArmState.READY,"already connected")
+            budget = self._budget()
+            if not self._current(ticket,CommandKind.MOVE):
+                return self._failed_operation(ticket,"position reference or route proof missing")
+            if not self.communication.connect(ticket=ticket,**self._io(budget)):
+                error = self.communication.last_error()
+                return self._failed_operation(ticket,error.reason if error else "connection failed")
+            token = self.communication.send_mock_setting(ticket=ticket,**self._io(budget))
+            outcome = self._poll(token,ticket,budget)
+            if outcome.status is not MotionStatus.COMPLETED:
+                return self._failed_operation(ticket,outcome.reason)
+            return self._move_standby(ticket,budget)
         except Exception as exc:
-            stop=self.safety.request_stop(str(exc) or "initialize failed")
-            return OperationResult(False,ArmState.STOPPED if stop.confirmation is StopConfirmation.CONFIRMED else ArmState.FAULT,str(exc))
-        finally: self._gate.release()
+            return self._failed_operation(ticket,self._reason(exc))
+        finally:
+            self._gate.release()
 
-    def _move_standby(self,ticket,dl,rd):
-        current=self._pose(ticket,dl).pose
-        segment=MotionSegment(self.policy.standby_pose,self.policy.standby_speed,__import__('arm.models',fromlist=['MotionPhase']).MotionPhase.STANDBY)
-        decision=self.workspace.check_path(MotionPath((segment,)),current)
-        if decision.status is not PathStatus.ALLOWED: return OperationResult(False,ArmState.FAULT,decision.reason)
-        result=self._move(segment,ticket,dl,rd)
-        if result.outcome.status is not MotionStatus.COMPLETED: return OperationResult(False,ArmState.FAULT,result.outcome.reason)
-        return OperationResult(False,ArmState.FAULT,"standby evidence publisher required")
+    def _move_standby(self, ticket, budget):
+        self._require(ticket,CommandKind.MOVE,budget)
+        p = self._pose(ticket,budget)
+        segment = MotionSegment(self.policy.standby_pose,self.policy.standby_speed,MotionPhase.STANDBY)
+        snap = self.interlock.snapshot()
+        decision = self._decision(MotionPath((segment,)),p.pose)
+        already_there = self._match(segment.command_pose,p.pose)
+        with self.interlock.sync_lock:
+            self._require(ticket,CommandKind.MOVE,budget)
+            if snap != self.interlock.snapshot() or self.clock() >= p.valid_until:
+                raise CommunicationError("standby plan proof changed",False)
+        if decision.status is not PathStatus.ALLOWED:
+            return self._failed_operation(ticket,decision.reason)
+        if not already_there:
+            result = self._move(segment,ticket,budget)
+            if result.outcome.status is not MotionStatus.COMPLETED:
+                return self._failed_operation(ticket,result.outcome.reason)
+        p,q,snap = self._stopped_observations(ticket,budget,segment.command_pose)
+        # Pose predicate runs outside the shared lock inside the publisher.
+        if not self.interlock.publish_arm_standby(ticket,p,q,
+                valid_until=min(budget.logical,self.clock()+max(0,budget.real-monotonic())),
+                expected_snapshot=snap,real_deadline=budget.real):
+            raise CommunicationError("standby proof publication refused",False)
+        with self.interlock.sync_lock:
+            self._require(ticket,CommandKind.MOVE,budget)
+            if not self.interlock.standby_confirmed():
+                raise CommunicationError("standby proof invalidated",False)
+            return OperationResult(True,ArmState.STANDBY)
 
     def move_to_standby(self, *, ticket):
-        if self._closed or self._close_failed:
-            return OperationResult(False, ArmState.DISCONNECTED if self._closed else ArmState.FAULT, "controller closed or close failed")
-        if not self._gate.acquire(False): return OperationResult(False,ArmState.FAULT,"controller busy")
+        if not self._gate.acquire(False):
+            return OperationResult(False,ArmState.BUSY,"controller busy")
         try:
-            dl,rd=self._deadline(); return self._move_standby(ticket,dl,rd)
-        finally: self._gate.release()
+            if self._unavailable() or not self._current(ticket,CommandKind.MOVE):
+                return OperationResult(False,ArmState.FAULT,"standby request refused")
+            return self._move_standby(ticket,self._budget())
+        except Exception as exc:
+            return self._failed_operation(ticket,self._reason(exc))
+        finally:
+            self._gate.release()
 
     def is_standby_confirmed(self):
         return self.interlock.standby_confirmed()

@@ -124,8 +124,31 @@ class ControllerIntegrationTests(unittest.TestCase):
                 a,b=self.segment(1),self.segment(2,phase=MotionPhase.POLLEN_CONTACT)
                 self.scripted_command(pending=True)
                 self.scripted_command(pending=True)
-                r=self.c.execute_path(MotionPath((a,b)),ticket=t)
+                observations = []
+                observe = self.b.observe
+
+                def record_observation(session_id, deadline):
+                    observation = observe(session_id, deadline)
+                    observations.append((len(self.submits()), self.b.motion, self.b.pose))
+                    return observation
+
+                with patch.object(self.b, "observe", side_effect=record_observation):
+                    r=self.c.execute_path(MotionPath((a,b)),ticket=t)
                 self.assertTrue(r.completed,r.reason)
+                tokens = [entry[0] for entry in self.submits()[1:]]
+                self.assertEqual(
+                    [entry[2][0] for entry in self.b.log
+                     if entry[0] == "completion" and entry[2][0] in tokens],
+                    [tokens[0], tokens[0], tokens[1], tokens[1]],
+                )
+                for submit_count, segment in enumerate((a, b), start=2):
+                    self.assertIn((submit_count, DeviceMotion.MOVING), [
+                        (count, motion) for count, motion, _ in observations
+                    ])
+                    self.assertIn(
+                        (submit_count, DeviceMotion.STOPPED, segment.command_pose),
+                        observations,
+                    )
                 self.assertEqual(len(r.results),2)
                 self.assertTrue(all(x.acceptance_may_have_occurred for x in r.results))
                 self.assertEqual([x[1] for x in self.submits()[1:]],[a,b])

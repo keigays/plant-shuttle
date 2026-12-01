@@ -1006,6 +1006,11 @@ class MotionInterlock:
             return context.ticket == self._ticket and self._validate_locked(context.ticket, CommandKind.READ_STATUS)
         return self.owner is MotionOwner.NONE and self.fault_reason is None
 
+    def reservation_accepted(self, reservation):
+        """Read the acceptance ledger at the timeout linearization point."""
+        with self.sync_lock:
+            return self._accepted.get(getattr(reservation, "reservation_id", None)) == reservation and reservation is not None
+
     def accept_command(self, reservation):
         # Check an authorization outside the shared lock, then compare the full
         # snapshot again at the linearization point.

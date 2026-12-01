@@ -179,3 +179,6 @@ T06はPR #8でmain反映済み。設計PR #9を承認範囲内でマージ。`ar
 
 ## 独立監査対応版の実測（2026-12-02）
 対象 `c75e703f05746e7b62cecce167d0513f23652508`。ユーザー提供PowerShellログで指定Windows Anaconda plant-shuttle Python 3.14.10、HEAD一致、13スイート各1回、全312件成功、失敗0、スキップ報告0、追加反復0、全ExitCode 0、スクリプト最終成功表示を確認。内訳：ArmManager10、Pollination8、ArmCommunication38、MotionInterlock37、SafetyManager44、Controller統合44、close21、Controller3、待機証拠15、models40、mock6、workspace28、T05回帰18。試験内時間の合計4.218秒（起動等を含まない）。修正版の限定独立レビューは未実施。AGV解除・周期監視・物理帰還経路等は未解決。実機接続・mainマージなし。文書のみの追記では同じコードの再実行不要。
+
+## T09 無接続実装・試験準備（2026-12-02）
+PR #15は人の承認でmain 4b25ebbfe06df5636aea2e281291a8702a9cd4c3へマージ済み。専用ブランチ feature/t09-offline-adapter に純粋フレーム処理、メモリ専用OfflineAdapter、既存単一workerとの接続、OA01〜10の新規18メソッド、単回実行スクリプトを追加。詳細は t09_offline_implementation.md。既存312＋新規18＝330件予定、14スイート各1回、追加反復0。指定Windows Anaconda plant-shuttle Python 3.14.10で tests/run_t09_offline.ps1 を実行する。未実測、独立レビュー未実施、合格未判定。合成命令・相関情報・静止証拠は実機APIではない。実機方式・設定・接続・操作・今回のPRマージは別承認。AGV解除・周期監視等も残存。

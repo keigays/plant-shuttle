@@ -292,6 +292,8 @@ class MotionInterlock:
         self._standby_target = None
         self._standby_ttl = None
         self._standby_publication = None
+        self._standby_used_pose_id = None
+        self._standby_used_status_id = None
         self._pose_revision = -1
         self._status_revision = -1
 
@@ -687,6 +689,9 @@ class MotionInterlock:
                 status.policy_revision != self.policy_revision or
                 pose.source_epoch != self._pose_epoch or pose.source_sequence != self._pose_sequence or
                 status.source_epoch != self._status_epoch or status.source_sequence != self._status_adopted or
+                self._status_revision <= self._pose_revision or
+                pose.evidence_id == self._standby_used_pose_id or
+                status.evidence_id == self._standby_used_status_id or
                 not pose.observed_at <= status.observed_at <= now or
                 now >= min(pose.valid_until, status.valid_until) or
                 status.status.connected is not True or status.status.fault is not False or
@@ -724,15 +729,14 @@ class MotionInterlock:
             if predicate is not self._communication.pose_matches:
                 return False
             required_deadline = self.required_evidence_deadline(ticket, operation=CommandKind.MOVE)
+            if required_deadline is None:
+                return False
             observed = min(pose_evidence.observed_at, status_evidence.observed_at)
             expiry = min(valid_until, pose_evidence.valid_until, status_evidence.valid_until,
                          required_deadline, observed + self._standby_ttl)
             if expiry <= self.clock():
                 return False
-            # The same pair can never be re-dated or extended.
-            old = self._standby_publication
-            if old is not None and old[0] == ticket and old[1] is pose_evidence and old[2] is status_evidence:
-                return False
+            # A new publication needs two new observations, even after invalidation.
             proof = TimedEvidence(True, observed, expiry, self.environment_revision, self._session_id)
             self._evidence_revision += 1
             for name in self.ARM_END_REQUIRED:
@@ -740,6 +744,8 @@ class MotionInterlock:
                 self._evidence_epochs[name] = self._session_id
                 self._evidence_ticket_ids[name] = ticket.ticket_id
                 self._evidence_revisions[name] = self._evidence_revision
+            self._standby_used_pose_id = pose_evidence.evidence_id
+            self._standby_used_status_id = status_evidence.evidence_id
             self._standby_publication = (ticket, pose_evidence, status_evidence, proof,
                                          self.policy_revision, self._evidence_revision)
             return True

@@ -156,3 +156,8 @@ D13〜21/B20〜21の11メソッドを追加。11スイート予定3/44/21/15/40/
 - 全回帰：`& $py -m unittest discover -s tests -p $test -v` で11ファイルを個別実行。Controller単体3、統合44、close21、待機証拠15、MD40、AC38、MC6、WS28、IL37、SM44、R05回帰18の計294件成功。D13〜21とB20〜21の個別結果もすべてok。
 - 追加反復：同じdiscoverコマンドを `-v` なしで実行。AC38、IL37、SM44、統合44、close21を各3回、計552件成功。
 - 合計846件成功（反復を含む）。26実行すべてOK、ExitCode 0。失敗・スキップの記載なし。独立レビュー未実施。
+
+## T06-D 再実測・モック検証完了（2026-12-02）
+実測対象 `888edfc2547d3baeff3f3bc2fd9a39c59bf4422d`。ユーザー提供のPowerShellログでWindowsの指定Anaconda環境 `plant-shuttle` の `sys.executable` とPython 3.14.10、対象HEADを確認。全回帰294件・追加反復552件、計846件成功。26実行すべてOK / ExitCode 0。強化後のCI-02は全回帰で個別にok、Controller統合44件の3回反復も成功。CT-01〜38・CI-01〜12の全50仕様について、対応試験の照合とモック実測によるT06-Dを完了と判定。独立レビュー未実施。実機検証とT08のAGV終了証拠再取得は後工程。
+
+全回帰は11ファイルを `& $py -m unittest discover -s tests -p $test -v` で個別実行。AC38、IL37、SM44、統合44、close21、Controller単体3、待機証拠15、MD40、MC6、WS28、R05回帰18。追加反復は先頭5スイートを `-v` なしで各3回実行。失敗・スキップなし。前回 `fb5e879` の846件とは別の実測記録。

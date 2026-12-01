@@ -116,3 +116,14 @@ class ManagerTests(unittest.TestCase):
         self.assertTrue(self.manager.close().ok)
         self.assertTrue(self.manager.close().ok)
         self.assertIs(self.manager.get_state(), ArmState.DISCONNECTED)
+
+    def test_plan_failure_before_submit_preserves_no_contact(self):
+        self.initialize()
+        before = list(self.fx.submits())
+        high = replace(self.target, position=Vector3(2, 1, 9))
+        result = self.manager.pollinate_batch([high, replace(self.target, flower_id=3)])
+        self.assertIs(result.status, BatchStatus.ABORTED)
+        self.assertEqual([row.status for row in result.results],
+                         [ResultStatus.ABORTED_BEFORE_CONTACT, ResultStatus.NOT_EXECUTED])
+        self.assertEqual(self.fx.submits(), before)
+        self.assertIsNone(self.fx.i.grant_agv())

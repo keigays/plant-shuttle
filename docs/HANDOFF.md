@@ -14,4 +14,8 @@ PR #17 管理整備マージ済み。PR #18 画像設計・環境校正・実機
 ## 承認
 ユーザー承認：PR #18マージ、画像共通型・座標変換・2視点計算・仮想試験、自己レビュー・引き継ぎ更新・commit/push/PR、報告形式変更。実機操作・ローカル削除移動・安全条件確定・AGV内部・新実装PRマージは対象外。過去の承認はdecisions.mdとGit履歴。次の作業は末尾で承認依頼。
 
-2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのSHA256一致、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。
+2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのサイズ一致（6,543,857 B）、SHA256未確認、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。
+
+## V-B 最新チェックポイント
+PR #19マージ済み、main基準 8a9ca74c8b29c3d841f37b9b55ca0916b6c14f99。V-A 21/21実測済み。V-B作業ブランチ feature/vision-calibration-vb。最新HEAD/PRをGitHub照合。今回承認：内部校正読込検証、外部校正数値計算、環境別候補保存/読込検証、仮想試験、自己レビュー・記録・commit/push/PR。新規PRマージ、実機、ローカル削除移動、安全条件確定、AGV内部は禁止。
+新規vision/calibration.py, calibration_store.py, tests/test_vision_calibration.py。既存NPZの5係数読込、点対応剛体推定、独立点残差、環境別JSON候補。実機校正有効化・ArUco姿勢取得・歪み補正・撮影・安全承認は未実装。V-B実測待ち。詳細vision_calibration_implementation.md。次は指定環境で新規試験、結果記録/マージ承認、V-Cへ。モデルのSHA256一致という先行記述は根拠なしのため訂正、サイズのみ一致。

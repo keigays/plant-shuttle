@@ -108,4 +108,7 @@ PR #16はGitHubで2026-12-02 21:38 JSTマージ確認（a5573d4、head 7ef9900�
 ## 2026-12-03 V-A 実装判断
 PR #18マージとV-A共通型/座標変換/2視点計算/合成試験、自己レビュー/文書更新/commit/push/PR、報告形式変更をユーザー承認。実装PRマージ・実機・安全条件確定・ローカル削除移動・AGV内部は禁止。内部計算は2光線最近接点の中点を採用（外部依存不要、退化・残差判定可能）。DLT/SVDとの違い、歪み補正/対応/実際の証拠/不確かさの未実装はvision_geometry_implementation.mdに記録。数値候補のみで動作を許可しない。既存アーム型不変。指定環境で未実測。
 
-2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのSHA256一致、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。
+2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのサイズ一致（6,543,857 B）、SHA256未確認、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。
+
+## V-B
+PR #19マージ確認。候補専用JSONに内外部数値をまとめる方式を採用（単一原子的保存・版混在防止）。既存NPZは読込のみ。数値検証と実機承認を分離。NumPy SVD使用、既存環境変更なし。実機適用/閾値/新PRマージ未承認。SHA256一致の記述をサイズ一致のみに訂正。

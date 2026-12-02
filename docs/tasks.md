@@ -29,3 +29,6 @@ PR22 main反映（ce021e4）、V-C22件成功。V-D保存/合成画像の照合�
 
 ## 2026-12-03 V-E準備
 PR23 main反映（109f08b）、V-D14件成功。保存画像検出/描画、NPZ構造検査と実測計画を作成。4合成試験、実モデル・実NPZ未実測。指定環境で -m unittest discover -s tests -p test_vision_evaluation.py -v を予定。詳細vision_evaluation_plan.md。実機・再学習・安全/精度基準確定・新PRマージ対象外。
+
+## 2026-12-03 V-E3準備
+PR24 main反映（69ebc67）、V-E1/E2保存画像推論/NPZ構造確認成功、精度未評価。カメラ単体プレビュー・GPU指定・補正座標・FPS・表示改善を実装。8合成試験未実測、指定環境で -m unittest discover -s tests -p test_vision_live_evaluation.py -v を予定。詳細vision_live_evaluation.md。実カメラ起動・安全/精度基準確定・新PRマージ対象外。

@@ -214,3 +214,6 @@ PR22 main反映（ce021e4）、V-C22件成功。V-D保存/合成画像の照合�
 
 ## V-D実測確認（2026-12-03）
 ユーザー提供ログ：HEAD 51cce013b13d308739dbe1ffe89d2ae0fefbf046、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_integration.py -v、14/14成功、0.084秒、ExitCode 0、1回、追加反復なし。仮想統合のみ、実モデル・撮影鮮度・実機精度・安全・新規花登録は未確認/未完。ユーザーは結果記録、条件付きPR23マージ、V-E保存画像検証/表示/NPZ確認/計画・自己レビュー・文書・commit/push/PRを承認。実機接続操作・ローカル削除移動・再学習・安全条件と実機精度基準確定・AGV内部・新PRマージは禁止。
+
+## 2026-12-03 V-E準備
+PR23 main反映（109f08b）、V-D14件成功。保存画像検出/描画、NPZ構造検査と実測計画を作成。4合成試験、実モデル・実NPZ未実測。指定環境で -m unittest discover -s tests -p test_vision_evaluation.py -v を予定。詳細vision_evaluation_plan.md。実機・再学習・安全/精度基準確定・新PRマージ対象外。

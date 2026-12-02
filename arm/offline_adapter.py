@@ -375,9 +375,9 @@ class OfflineAdapter:
                         and type(sample.exchange) is int and sample.exchange == seq
                         and type(sample.observed_at) in (int,float) and isfinite(sample.observed_at)
                         and max(start, ack_time) <= sample.observed_at <= self.clock() and sample.observed_at < deadline
-                        and sample.stopped is True and sample.queue_clear is True):
+                        and sample.stopped is True and sample.queue_clear is True
+                        and not self.unresolved):
                     self._stop_confirmed = True
-                    self._pending = None
                     self._stop_result = StopEvidence(session_id, sample.observed_at, sent, True, False)
                     return self._stop_result
             except Exception:

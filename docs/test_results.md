@@ -199,3 +199,6 @@ feature/vision-geometryのtests/test_vision_geometry.py。対象は新規純粋�
 
 ## 2026-12-03 V-B
 PR #19 main反映（8a9ca74）、V-A実測21件成功。V-B候補校正機能・仮想試験23メソッド作成、未実測。詳細vision_calibration_implementation.md。指定環境で -m unittest discover -s tests -p test_vision_calibration.py -v を1回予定。実機・安全閾値・有効化・AGV内部・新規PRマージ対象外。既存試験結果保持。
+
+## V-B実測確認（2026-12-03）
+ユーザー提供ログ：HEAD f740348422edc5e00268ecaba9be640d94baeeb5、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_calibration.py -v、23/23成功、0.339秒、ExitCode 0、1回、追加反復なし。PR #21を採用。別案PR #20 (471fb38) は未試験・未採用、変更/閉鎖せず保全。候補校正のみで実機精度・有効化・安全は未確認。ユーザーは結果記録、条件付きPR21マージ、V-C実装・仮想試験・文書・commit/push/PRまで承認。新PRマージ・実機・安全値確定は対象外。

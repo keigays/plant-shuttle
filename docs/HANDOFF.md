@@ -9,3 +9,6 @@ T01–09無接続アーム333件成功（3015660、指定Windows Anaconda plant-
 指定環境で新規校正試験を1回。結果記録・マージの承認後、V-C保存画像/YOLO/ArUco、V-D照合・ID・統括へ。T09実機安全ゲート維持、AGV内部は別担当。実機前の必要独立レビューを省略しない。
 ## 承認
 PR #19結果記録・条件付きマージ、V-B内部読込/検証・外部計算・環境別保存/読込/検証・仮想試験・自己レビュー・文書・commit/push/PR。実機接続操作、ローカル削除移動、安全条件確定、AGV内部、新規実装PRマージは禁止。
+
+## V-B実測確認（2026-12-03）
+ユーザー提供ログ：HEAD f740348422edc5e00268ecaba9be640d94baeeb5、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_calibration.py -v、23/23成功、0.339秒、ExitCode 0、1回、追加反復なし。PR #21を採用。別案PR #20 (471fb38) は未試験・未採用、変更/閉鎖せず保全。候補校正のみで実機精度・有効化・安全は未確認。ユーザーは結果記録、条件付きPR21マージ、V-C実装・仮想試験・文書・commit/push/PRまで承認。新PRマージ・実機・安全値確定は対象外。

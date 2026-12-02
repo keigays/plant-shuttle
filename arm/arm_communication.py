@@ -51,8 +51,13 @@ class ArmCommunication:
     """
     def __init__(self, backend=None, *, permit=None, interlock=None, clock=monotonic,
                  deadlines=None, pose_matches=None, status_ttl=None):
-        if not isinstance(backend, MockCommunication):
-            raise ValueError("T04 requires an explicit mock backend")
+        from .offline_adapter import OfflineAdapter
+        self._offline_backend = type(backend) is OfflineAdapter
+        if self._offline_backend:
+            if backend.clock is not clock or backend._pose_matches is not pose_matches:
+                raise ValueError("offline adapter must share clock and pose predicate")
+        elif not isinstance(backend, MockCommunication):
+            raise ValueError("explicit in-memory mock backend required")
         if (permit is None) == (interlock is None):
             raise ValueError("choose exactly one permit mode")
         if permit is not None and not isinstance(permit, MockPermit):
@@ -101,12 +106,23 @@ class ArmCommunication:
         self._disconnect_complete = False
         self._quarantined = False
         self._active_command = None
+        if self._offline_backend:
+            backend._bind_exchange_guard(self._offline_exchange_guard)
         self._worker = Thread(target=self._run, name="arm-mock-worker", daemon=True)
         if permit is not None:
             permit.subscribe(self._revoked)
         else:
             interlock.subscribe_revocation(self._revoked, self._released)
         self._worker.start()
+
+    def _offline_exchange_guard(self):
+        # The framed backend may need several exchanges per accepted operation.
+        # Check before each write; the lock is NOT held during simulated I/O.
+        with self._cv:
+            req = self._active
+            if req is None or not req.accepted or req.kind in ("stop", "disconnect"):
+                raise CommunicationError("no accepted normal offline request", False)
+            self._check_locked(req)
 
     @property
     def fault_latched(self):
@@ -694,6 +710,11 @@ class ArmCommunication:
                 match = self.pose_matches(cmd.target, obs.status.pose)
                 if type(match) is not bool:
                     raise CommunicationError("invalid pose predicate", True)
+            if self._offline_backend and (
+                    obs.status.motion is DeviceMotion.UNKNOWN
+                    or (evidence.status is MotionStatus.COMPLETED and
+                        (obs.status.motion is not DeviceMotion.STOPPED or not match))):
+                raise CommunicationError("offline completion observation inconsistent", True)
             with self._cv:
                 self._check_locked(req)
                 permit_ok = self.permit.valid(cmd.generation) if self.permit is not None else self.interlock.validate(req.reservation.ticket, req.reservation.operation)
@@ -734,6 +755,12 @@ class ArmCommunication:
                 result = StopOutcome(True, StopSendStatus.UNKNOWN, StopConfirmation.UNKNOWN, "invalid stop evidence")
             else:
                 confirmed = evidence.independently_stopped and not evidence.unresolved
+                if self._offline_backend:
+                    # Adapter-local completion is not the upper ledger's publication.
+                    # A stop observation cannot resolve either outstanding command.
+                    snap = self.interlock.snapshot() if self.interlock is not None else None
+                    confirmed = (confirmed and self._command is None and self._active_command is None
+                                 and (snap is None or not (snap.unresolved or snap.accepted or snap.reservations)))
                 reason = "" if confirmed and evidence.send_status not in (StopSendStatus.FAILED,StopSendStatus.UNKNOWN) else "stop confirmation or send uncertain"
                 result = StopOutcome(True,evidence.send_status,
                                      StopConfirmation.CONFIRMED if confirmed else StopConfirmation.UNKNOWN,reason)

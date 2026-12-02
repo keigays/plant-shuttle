@@ -18,3 +18,6 @@ PR #17はmain反映済み。画像クラス図・詳細設計/テスト仕様、
 PR #18マージ済み（1bc90c7）。専用ブランチfeature/vision-geometryに純粋共通型・座標変換・2光線推定・合成試験を実装。新規試験未実測、マージ未承認。詳細vision_geometry_implementation.md / HANDOFF.md。カメラ・YOLO・ArUco・実機安全・AGV内部は未変更。ユーザー報告でbest.pt/NPZのローカル存在確認、内容未確認。
 
 2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのSHA256一致、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。
+
+## 2026-12-03 V-B
+PR #19 main反映（8a9ca74）、V-A実測21件成功。V-B候補校正機能・仮想試験23メソッド作成、未実測。詳細vision_calibration_implementation.md。指定環境で -m unittest discover -s tests -p test_vision_calibration.py -v を1回予定。実機・安全閾値・有効化・AGV内部・新規PRマージ対象外。既存試験結果保持。

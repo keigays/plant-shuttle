@@ -190,6 +190,10 @@ class OfflineAdapterTests(unittest.TestCase):
         self.assertEqual(Frame(0,0).encode(), bytes.fromhex("aaaa02000000"))
         self.assertEqual(Frame(1,0).encode(), bytes.fromhex("aaaa020100ff"))
         self.assertEqual(Frame(246,0).encode(), bytes.fromhex("aaaa02f6000a"))
+        for command, raw_hex in ((0,"aaaa02000000"),(1,"aaaa020100ff")):
+            with self.subTest(checksum_boundary=command):
+                self.assertEqual(ResponseParser(command,0,0).feed(
+                    bytes.fromhex(raw_hex),final=True),b"")
         raw = wire(MOVE,3,index_bytes(8))
         corrupt = (b"\x00"+raw[1:], raw[:2]+b"\x09"+raw[3:],
                    wire(MOVE+1,3,index_bytes(8)), wire(MOVE,1,index_bytes(8)),
@@ -391,6 +395,23 @@ class OfflineAdapterTests(unittest.TestCase):
         self.assertIs(c.read_completion(token,ticket=t).status,MotionStatus.UNKNOWN)
         self.assertEqual(tr.log,before)
 
+    def test_OA07_pending_until_deadline_is_unknown(self):
+        clock,tr,a,i,c,t = self.worker()
+        auth = self.authorize(clock,tr,i,c,t)
+        tr.script(index_plan(7),movement_plan(8))
+        token = c.send_move(SEGMENT,ticket=t,segment_authorization=auth)
+        tr.script(index_plan(7),status_plan(motion=1))
+        self.assertIs(c.read_completion(token,ticket=t).status,MotionStatus.PENDING)
+        # The second completion exchange reaches the absolute command deadline.
+        clock.advance(.25)
+        tr.script(index_plan(7,chunks=(Chunk(wire(INDEX,0,index_bytes(7)),True,delay=.5),)))
+        self.assertIs(c.read_completion(token,ticket=t).status,MotionStatus.UNKNOWN)
+        self.assertIs(c.request_stop().confirmation,StopConfirmation.UNKNOWN)
+        self.assertTrue(a.unresolved)
+        self.assertGreater(i.snapshot().unresolved+i.snapshot().accepted,0)
+        self.assertEqual(len(writes(tr,MOVE)),1)
+        self.blocked(i,c)
+
     def test_OA07_later_worker_observation_must_agree_with_completion(self):
         for later in (status_plan(TARGET,motion=1),status_plan(ORIGIN),
                       status_plan(TARGET,motion=2)):
@@ -504,18 +525,60 @@ class OfflineAdapterTests(unittest.TestCase):
         self.assertEqual(obs.observed_at,1)
         self.assertEqual(writes(tr,STOP),[])
 
-    def test_OA10_positive_stop_sample_resolves_only_mock_pending_and_disconnects(self):
+    def test_OA09_late_completion_response_after_stop_request_is_not_published(self):
+        clock,tr,a,i,c,t = self.worker()
+        auth=self.authorize(clock,tr,i,c,t)
+        tr.script(index_plan(7),movement_plan(8))
+        token=c.send_move(SEGMENT,ticket=t,segment_authorization=auth)
+        entered,resume=Event(),Event()
+        tr.script(index_plan(8,gate=(entered,resume)),plan(STOP,1))
+        thread,result=self.background(lambda:c.read_completion(token,ticket=t))
+        try:
+            self.assertTrue(entered.wait(.4))
+            i.revoke("stop during completion response")
+        finally:
+            resume.set()
+            thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(result),1)
+        self.assertIs(result[0].status,MotionStatus.UNKNOWN)
+        self.assertIs(c.request_stop().confirmation,StopConfirmation.UNKNOWN)
+        self.assertEqual(len(writes(tr,STOP)),1)
+        self.assertEqual(len(writes(tr,MOVE)),1)
+        self.assertGreater(i.snapshot().unresolved+i.snapshot().accepted,0)
+        self.assertFalse(i.standby_confirmed())
+        self.blocked(i,c)
+
+    def test_OA10_pending_cannot_be_cleared_by_stop_sample(self):
         clock,tr,a,i,c,t = self.worker()
         auth=self.authorize(clock,tr,i,c,t)
         tr.script(index_plan(7),movement_plan(8))
         token=c.send_move(SEGMENT,ticket=t,segment_authorization=auth)
         self.assertEqual(i.snapshot().unresolved,1)
-        with self.assertRaises(CommunicationError):
-            c.disconnect()
         tr.script(plan(STOP,1,static_sample=StaticSample(
             token.session_id,5,clock(),True,True)))
         safety=SafetyManager(i,c,clock=clock,policy=SafetyPolicy(.5))
-        stop=safety.request_stop("offline stop proof")
+        stop=safety.request_stop("offline stop with pending command")
+        self.assertIs(stop.send_status,StopSendStatus.SENT)
+        self.assertIs(stop.confirmation,StopConfirmation.UNKNOWN)
+        self.assertTrue(a.unresolved)
+        self.assertEqual(i.snapshot().unresolved,1)
+        with self.assertRaises(CommunicationError):
+            c.disconnect()
+        self.assertEqual([e[0] for e in tr.log].count("close"),0)
+        self.blocked(i,c)
+
+    def test_OA10_positive_stop_without_pending_and_disconnects(self):
+        clock,tr,a,i,c,t = self.worker()
+        self.assertTrue(c.wait_until_idle(1))
+        self.assertFalse(a.unresolved)
+        self.assertEqual(i.snapshot().unresolved,0)
+        with self.assertRaises(CommunicationError):
+            c.disconnect()
+        tr.script(plan(STOP,1,static_sample=StaticSample(
+            i.session_id(),2,clock(),True,True)))
+        safety=SafetyManager(i,c,clock=clock,policy=SafetyPolicy(.5))
+        stop=safety.request_stop("offline stop without pending command")
         self.assertIs(stop.confirmation,StopConfirmation.CONFIRMED)
         self.assertFalse(a.unresolved)
         self.assertEqual(i.snapshot().unresolved,0)

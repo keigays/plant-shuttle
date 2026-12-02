@@ -26,3 +26,6 @@ PR #21 main反映（6f673d2）、V-B 23/23成功。PR #20未採用・保全。V-
 
 ## 2026-12-03 V-D
 PR22 main反映（ce021e4）、V-C22件成功。V-D保存/合成画像の照合・巡回内ID・数値候補統合を実装、14試験未実測。指定環境で -m unittest discover -s tests -p test_vision_integration.py -v を1回予定。詳細vision_integration_implementation.md。既存コード不変、実機・安全条件・新PRマージ対象外。
+
+## 2026-12-03 V-E準備
+PR23 main反映（109f08b）、V-D14件成功。保存画像検出/描画、NPZ構造検査と実測計画を作成。4合成試験、実モデル・実NPZ未実測。指定環境で -m unittest discover -s tests -p test_vision_evaluation.py -v を予定。詳細vision_evaluation_plan.md。実機・再学習・安全/精度基準確定・新PRマージ対象外。

@@ -755,6 +755,12 @@ class ArmCommunication:
                 result = StopOutcome(True, StopSendStatus.UNKNOWN, StopConfirmation.UNKNOWN, "invalid stop evidence")
             else:
                 confirmed = evidence.independently_stopped and not evidence.unresolved
+                if self._offline_backend:
+                    # Adapter-local completion is not the upper ledger's publication.
+                    # A stop observation cannot resolve either outstanding command.
+                    snap = self.interlock.snapshot() if self.interlock is not None else None
+                    confirmed = (confirmed and self._command is None and self._active_command is None
+                                 and (snap is None or not (snap.unresolved or snap.accepted or snap.reservations)))
                 reason = "" if confirmed and evidence.send_status not in (StopSendStatus.FAILED,StopSendStatus.UNKNOWN) else "stop confirmation or send uncertain"
                 result = StopOutcome(True,evidence.send_status,
                                      StopConfirmation.CONFIRMED if confirmed else StopConfirmation.UNKNOWN,reason)

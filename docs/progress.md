@@ -27,3 +27,6 @@ PR #19 main反映（8a9ca74）、V-A実測21件成功。V-B候補校正機能・
 
 ## 2026-12-03 V-C
 PR #21 main反映（6f673d2）、V-B 23/23成功。PR #20未採用・保全。V-C画像取得/YOLO/ArUco候補実装、合成試験22メソッド、未実測。詳細vision_observation_implementation.md。指定環境で -m unittest discover -s tests -p test_vision_observation.py -v を1回予定。既存コード・安全条件不変。実機・実モデル・有効化・新PRマージ対象外。
+
+## V-C実測確認（2026-12-03）
+ユーザー提供ログ：HEAD 14d2b15e74097dc3c4307551b1247035c8daedb5、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_observation.py -v、22/22成功、0.121秒、ExitCode 0、1回、追加反復なし。模擬カメラ/モデル・合成画像のみ。実モデル・撮影鮮度・実機精度・安全は未確認。ユーザーは結果記録、条件付きPR22マージ、V-D照合/ID/統括・仮想統合試験・文書・commit/push/PRを承認。新PRマージ・実機・安全値確定・ローカル削除移動・AGV内部は対象外。

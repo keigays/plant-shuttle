@@ -8,3 +8,6 @@ PR #16 T01–09無接続アーム333件成功（3015660、指定Windows Anaconda
 指定環境で新規試験1回、結果記録とマージ承認。V-D照合/ID/統括境界、保存画像によるモデル実測は別承認。T09実機安全ゲート維持、AGV内部は別担当。必要独立レビューは実機前。
 ## 承認
 PR21記録・条件付きマージ、重複確認、V-C画像取得/保存画像/YOLO/ArUco、合成試験・自己レビュー・文書更新・commit/push/PRを承認。新規PRマージ、実機接続操作、ローカル削除移動、安全条件確定、AGV内部は対象外。
+
+## V-C実測確認（2026-12-03）
+ユーザー提供ログ：HEAD 14d2b15e74097dc3c4307551b1247035c8daedb5、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_observation.py -v、22/22成功、0.121秒、ExitCode 0、1回、追加反復なし。模擬カメラ/モデル・合成画像のみ。実モデル・撮影鮮度・実機精度・安全は未確認。ユーザーは結果記録、条件付きPR22マージ、V-D照合/ID/統括・仮想統合試験・文書・commit/push/PRを承認。新PRマージ・実機・安全値確定・ローカル削除移動・AGV内部は対象外。

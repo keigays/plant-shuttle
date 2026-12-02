@@ -182,3 +182,6 @@ T06はPR #8でmain反映済み。設計PR #9を承認範囲内でマージ。`ar
 
 ## T09 無接続実装・試験準備（2026-12-02）
 PR #15は人の承認でmain 4b25ebbfe06df5636aea2e281291a8702a9cd4c3へマージ済み。専用ブランチ feature/t09-offline-adapter に純粋フレーム処理、メモリ専用OfflineAdapter、既存単一workerとの接続、OA01〜10の新規18メソッド、単回実行スクリプトを追加。詳細は t09_offline_implementation.md。既存312＋新規18＝330件予定、14スイート各1回、追加反復0。指定Windows Anaconda plant-shuttle Python 3.14.10で tests/run_t09_offline.ps1 を実行する。未実測、独立レビュー未実施、合格未判定。合成命令・相関情報・静止証拠は実機APIではない。実機方式・設定・接続・操作・今回のPRマージは別承認。AGV解除・周期監視等も残存。
+
+## T09 無接続実測（2026-12-02）
+対象 `67d2222b9910c88bd8cbda65d57138135b74e5e0`。ユーザー提供PowerShellログでWindows Anaconda plant-shuttle Python 3.14.10、HEAD一致、tests/run_t09_offline.ps1、全14スイート各1回、既存312＋新規18＝330件成功、失敗0、スキップ報告0、追加反復0、全ExitCode 0、最終成功表示を確認。T09単体18件は全メソッドok（OA01〜04各1、OA05 4、OA06 2、OA07 3、OA08 2、OA09 2、OA10 1）。試験内時間合計4.803秒（起動時間等除外）、新規スイート0.458秒。独立限定レビュー未実施。OA仕様に対する網羅性は別途確認し、実機通信・物理停止・AGV解除・周期監視の保証とは区別する。文書追記のみでは再試験不要。PR #16未マージ、実機操作なし。

@@ -1,17 +1,14 @@
 # 開発再開ガイド（最新要約）
-2026-12-03。main基準 1bc90c75b6a16d1d63528b5967617036109d5e34（PR #18設計文書マージ済み）。作業ブランチ feature/vision-geometry。最新HEADとPR番号/状態はGitHubで照合。実装PRマージ未承認。
-## 再開手順
-AGENTS.md → 本書 → 対象設計・試験仕様。必要に応じ project_overview.md、roadmap.md、open_questions.md、tasks.md、decisions.md。過去のHANDOFFはGit履歴に保全。
+2026-12-03。main基準8a9ca74c8b29c3d841f37b9b55ca0916b6c14f99、PR #19マージ済み。作業ブランチ feature/vision-calibration。最新HEAD/PRはGitHub照合。
+AGENTS.md → 本書 → 対象仕様。過去記録はGit履歴と試験/判断台帳。人向け日本語説明・末尾に承認事項。
 ## 現在地
-PR #16 T01–09無接続アームmain反映、試験コード3015660で333件成功（14スイート各1回、追加反復0、失敗0、スキップ報告0、指定Windows Anaconda plant-shuttle Python 3.14.10）。後続7ef9900は文書のみ。詳細test_results.md。Claude限定再レビューR1/R2/M3/M4解消、新規重大重要なし、M1/M2実機残存、N1過剰拒否、N2文書重複。Claude自身は実測・後続文書確認なし。実機通信・独立停止手段・周期監視・AGV後の新環境ARM証拠・実帰還経路未解決。安全条件不変。
-PR #17 管理整備マージ済み。PR #18 画像設計・環境校正・実機通信設計・AGV通信案マージ済み（方式や閾値、チーム契約は未確定）。
-今回 V-A純粋幾何実装・合成試験作成：vision/models.py, transforms.py, triangulation.py, tests/test_vision_geometry.py。詳細vision_geometry_implementation.md。新規試験未実測、独立レビュー未実施。実機操作なし。光線対応/歪み補正は入力前提、数値候補のみ、実運用ターゲット/安全証拠ではない。
-ローカル一覧のユーザー報告：feature/t09-offline-adapter、3015660、変更/未登録なし。root best.pt約6.54MB、camera_params.npz、yolov8n.ptあり。dataset/runs/calibration/images/config等存在、詳細内容・重みクラス・品質未確認。削除/移動/登録なし。追加一覧待ち。PC固有パスは記録しない。
+T01–09無接続アーム333件成功（3015660、指定Windows Anaconda plant-shuttle Python 3.14.10）、PR #16 main。M1/M2実機保留、N1統合検討、実機通信・物理停止・周期監視・新環境ARM証拠・帰還経路未解決。PR #17管理整備、#18設計、#19 V-A main。V-A 21/21成功、2b598b486670610e65b731dcd55298ae1f083a02、0.048秒、ExitCode0、追加反復0、記録追記後コード差分なし。実機精度未確認。
+今回V-B: NPZ読込/検証・歪み補正・既知点剛体変換・独立点検証・外部変換合成・環境別候補JSON保存/読込と仮想試験を追加。詳細vision_calibration_implementation.md。未実測、実装PRマージ未承認。マーカー姿勢推定、実機校正、有効化/監視、対応付け、ID、統括は未実装。候補は運転許可ではない。
+ローカルbest.ptとruns/flower/train_300/weights/best.ptのユーザー提供SHA256一致（5113104A49785A922C1DE0FDA0158B5C5AD190363DDE647AD2CA258490A35499）、両方保全。root camera_params.npz、dataset内data.yamlあり。calibration内NPZ/NPY検索結果なし。内容/品質未確認、ローカル削除移動なし。
 ## 次
-1. 指定環境で新規合成試験1回、HEAD・sys.executable・件数・ExitCodeを受領→失敗なら修正案/必要承認、結果記録・PRマージ承認を得る。
-2. V-B校正管理、V-C保存画像/カメラ・YOLO/ArUco、V-D照合/ID/統括境界は別承認。実機アダプタ候補と安全確認、チームとのAGV接続契約も別工程。AGV内部は別担当。
-3. 物理停止・FW/工具/配置など未確認の間は実機禁止。実機前の独立安全レビュー必須。Claude通常利用なし。
+指定環境で新規校正試験を1回。結果記録・マージの承認後、V-C保存画像/YOLO/ArUco、V-D照合・ID・統括へ。T09実機安全ゲート維持、AGV内部は別担当。実機前の必要独立レビューを省略しない。
 ## 承認
-ユーザー承認：PR #18マージ、画像共通型・座標変換・2視点計算・仮想試験、自己レビュー・引き継ぎ更新・commit/push/PR、報告形式変更。実機操作・ローカル削除移動・安全条件確定・AGV内部・新実装PRマージは対象外。過去の承認はdecisions.mdとGit履歴。次の作業は末尾で承認依頼。
+PR #19結果記録・条件付きマージ、V-B内部読込/検証・外部計算・環境別保存/読込/検証・仮想試験・自己レビュー・文書・commit/push/PR。実機接続操作、ローカル削除移動、安全条件確定、AGV内部、新規実装PRマージは禁止。
 
-2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのSHA256一致、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。
+## V-B実測確認（2026-12-03）
+ユーザー提供ログ：HEAD f740348422edc5e00268ecaba9be640d94baeeb5、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_calibration.py -v、23/23成功、0.339秒、ExitCode 0、1回、追加反復なし。PR #21を採用。別案PR #20 (471fb38) は未試験・未採用、変更/閉鎖せず保全。候補校正のみで実機精度・有効化・安全は未確認。ユーザーは結果記録、条件付きPR21マージ、V-C実装・仮想試験・文書・commit/push/PRまで承認。新PRマージ・実機・安全値確定は対象外。

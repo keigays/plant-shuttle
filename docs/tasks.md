@@ -17,3 +17,6 @@
 
 ## 2026-12-03 T10-V-A
 画像設計PR #18マージ済み。V-A純粋幾何実装・試験作成、指定環境実測待ち。V-B校正、V-C画像入力/モデル/マーカー、V-D照合/ID/統括、V-E実測は未着手・別承認。T10統括本体未着手。T09実機残存、既存安全条件維持。
+
+## 2026-12-03 V-B
+PR #19 main反映（8a9ca74）、V-A実測21件成功。V-B候補校正機能・仮想試験23メソッド作成、未実測。詳細vision_calibration_implementation.md。指定環境で -m unittest discover -s tests -p test_vision_calibration.py -v を1回予定。実機・安全閾値・有効化・AGV内部・新規PRマージ対象外。既存試験結果保持。

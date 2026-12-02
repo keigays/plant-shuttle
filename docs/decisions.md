@@ -109,3 +109,9 @@ PR #16はGitHubで2026-12-02 21:38 JSTマージ確認（a5573d4、head 7ef9900�
 PR #18マージとV-A共通型/座標変換/2視点計算/合成試験、自己レビュー/文書更新/commit/push/PR、報告形式変更をユーザー承認。実装PRマージ・実機・安全条件確定・ローカル削除移動・AGV内部は禁止。内部計算は2光線最近接点の中点を採用（外部依存不要、退化・残差判定可能）。DLT/SVDとの違い、歪み補正/対応/実際の証拠/不確かさの未実装はvision_geometry_implementation.mdに記録。数値候補のみで動作を許可しない。既存アーム型不変。指定環境で未実測。
 
 2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのSHA256一致、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。
+
+## 2026-12-03 V-B
+PR #19 main反映（8a9ca74）、V-A実測21件成功。V-B候補校正機能・仮想試験23メソッド作成、未実測。詳細vision_calibration_implementation.md。指定環境で -m unittest discover -s tests -p test_vision_calibration.py -v を1回予定。実機・安全閾値・有効化・AGV内部・新規PRマージ対象外。既存試験結果保持。
+
+## V-B実測確認（2026-12-03）
+ユーザー提供ログ：HEAD f740348422edc5e00268ecaba9be640d94baeeb5、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_calibration.py -v、23/23成功、0.339秒、ExitCode 0、1回、追加反復なし。PR #21を採用。別案PR #20 (471fb38) は未試験・未採用、変更/閉鎖せず保全。候補校正のみで実機精度・有効化・安全は未確認。ユーザーは結果記録、条件付きPR21マージ、V-C実装・仮想試験・文書・commit/push/PRまで承認。新PRマージ・実機・安全値確定は対象外。

@@ -191,3 +191,6 @@ Claude Code静的差分レビュー対象 4b25ebb → 67d2222。重大0、重要
 
 ## PR #16 レビュー修正版の実測（2026-12-02）
 対象 `3015660c3fc1a92df8c7c9a5072289c3855aee8c`。ユーザー提供PowerShellログにより指定Windows Anaconda plant-shuttle Python 3.14.10（プロンプト表示baseでも指定python.exeを使用）、HEAD一致、tests/run_t09_offline.ps1、既存312件＋T09 21件＝333件成功、14スイート各1回、失敗0、スキップ報告0、追加反復0、全ExitCode 0、最終成功表示を確認。OA01〜04各1、OA05 4、OA06 2、OA07 4、OA08 2、OA09 3、OA10 2。R1の未解消あり/なし対照、M3の復号、M4の期限超過・停止要求後の遅延応答を含む。R2の判断記録済み。実機適用・物理停止の保証ではない。修正版の限定独立再レビュー、PR #16マージは未実施。文書のみの追記では再試験不要。
+
+## 2026-12-03 V-A 試験準備（未実施）
+feature/vision-geometryのtests/test_vision_geometry.py。対象は新規純粋幾何、指定Windows Anaconda plant-shuttle Python 3.14.10で -m unittest discover -s tests -p test_vision_geometry.py -v を1回予定。21メソッド予定（実際の収集数・ExitCode未確認）。実行ログ未受領、合否未判定。既存333件は過去のコードに対する結果。既存アーム/排他コード変更なし、無理由再試験なし。実機・独立レビューなし。

@@ -1,26 +1,15 @@
 # 開発再開ガイド（最新要約）
-更新 2026-12-02。管理整備の基準main: a5573d4512288d1d17af08552dfca9dac76a4291。
-この文書自体の最新HEAD・管理PRのマージ状態はGitHubで照合すること。PR #16は2026-12-02 21:38 JSTにマージ済み。製品コードの基準は同PRのmerge commit。管理整備PRは文書限定、条件付きマージ承認済み。
-
-## 最初に読む
-AGENTS.md → 本書 → project_overview.md → roadmap.md / open_questions.md の必要箇所 → 対象仕様。過去の長文履歴は必要時だけ読む。GitHubのHEAD・ブランチ・PRを実際に確認し、記録と矛盾すれば報告する。
-
+2026-12-03。main基準 1bc90c75b6a16d1d63528b5967617036109d5e34（PR #18設計文書マージ済み）。作業ブランチ feature/vision-geometry。最新HEADとPR番号/状態はGitHubで照合。実装PRマージ未承認。
+## 再開手順
+AGENTS.md → 本書 → 対象設計・試験仕様。必要に応じ project_overview.md、roadmap.md、open_questions.md、tasks.md、decisions.md。過去のHANDOFFはGit履歴に保全。
 ## 現在地
-T01–08 モック範囲main反映、T09無接続アダプタ完了、実機T09未完。T10統合本体は未着手。画像詳細設計・実機アダプタ設計・AGV契約案の文書PRを作成する段階。T11長期管理未着手。333件成功、14スイート各1回、追加反復0、失敗0、スキップ報告0（ユーザー指定Windows Anaconda plant-shuttle Python 3.14.10）。試験コード3015660c3fc1a92df8c7c9a5072289c3855aee8c、後続7ef9900まで文書のみ。詳細test_results.md。Claude Code限定静的再レビューのユーザー提供報告：R1/R2/M3/M4解消、重大・重要新規なし、マージ可。M1/M2実機保留、N1 AGV台帳混入による安全側過剰拒否を統合で検討、N2文書重複。Claude自身は333件を実測せず、後続文書を未確認。
-実機通信、物理停止、周期監視、AGV終了後の新環境ARM証拠取得、実帰還経路は未解決。無接続合格を物理安全と混同しない。
-
-## 次にすること
-1. 画像資産の静的調査結果（asset_inventory.md）を使い、画像処理詳細設計・テスト仕様を作る。
-2. 並行してT09実機アダプタの詳細設計・人向け現物確認票を整理する。実機動作は別承認かつ安全ゲート。
-3. T10統括/AGV通信契約案、再観測・監視・N1を設計する。チーム合意までは通信契約を確定しない。
-4. 未確定事項はopen_questions.mdへ。開発計画はroadmap.md。完了済み試験を無理由に再実行しない。
-
-## 承認範囲
-2026-12-02 ユーザー承認：管理資料の記録・新設・整理・過去記録保全、AGENTS追記、タスク/優先度整理、既存資産調査、専用ブランチ、文書変更・自己レビュー・commit/push/PR、既存プログラム・安全要件変更なし等を条件とする文書PRマージ。今回の承認は管理整備のみ。次の機能設計/実装・実機接続・操作・未確定安全値確定は対象外。次工程の必要承認を回答末尾に提示する。
-Claude Code節約：通常はChatGPT、必要な安全独立レビューのみ。詳細はAGENTS.md。
-
-## 2026-12-03 設計作業のチェックポイント（この節を最新とする）
-PR #17管理整備マージ済み、main基準7acd77263b947f7360cbafac6cadc4c7f2d05070。今回の作業ブランチ docs/vision-hardware-agv-design。最新HEAD/PR番号・状態はGitHubで照合する。設計文書のみ、実装・実機・安全値確定・チーム未合意契約確定・PRマージは禁止。
-ユーザー承認：既存画像コード詳細調査/再利用方針、画像クラス図・詳細設計・試験仕様、アーム実機通信詳細設計・試験仕様、AGV通信案、環境別設定/校正設計、文書自己レビュー・専用ブランチ・commit/push/PR作成まで。
-成果：vision_design.md / vision_test_spec.md / environment_calibration_design.md / arm_real_adapter_detail.md / arm_real_adapter_test_spec.md / agv_interface_proposal.md / local_asset_review.md / asset_inventory.md追補。すべて設計案、試験未実施、コード不変。Claude Code未使用。ローカルPCの一覧は未取得。画像実験コードにはクラス名・パスの不整合、実機副作用のあるトップレベル処理があり静的調査のみ。既存333件の再試験不要。
-次：設計PRの差分/状態確認→人の設計判断・マージ承認→画像の純粋データ型/幾何実装を先行する承認。AGV契約は相手の確認、安全停止手段とFW/工具/配置は人の確認。実機方式は候補にとどめる。統括の周期監視・新環境ARM証拠・N1は未設計/未解消。PC一覧受領後は保全/登録/削除候補を個別分類し別承認を得る。管理文書PR承認にコード変更や削除は含まない。
+PR #16 T01–09無接続アームmain反映、試験コード3015660で333件成功（14スイート各1回、追加反復0、失敗0、スキップ報告0、指定Windows Anaconda plant-shuttle Python 3.14.10）。後続7ef9900は文書のみ。詳細test_results.md。Claude限定再レビューR1/R2/M3/M4解消、新規重大重要なし、M1/M2実機残存、N1過剰拒否、N2文書重複。Claude自身は実測・後続文書確認なし。実機通信・独立停止手段・周期監視・AGV後の新環境ARM証拠・実帰還経路未解決。安全条件不変。
+PR #17 管理整備マージ済み。PR #18 画像設計・環境校正・実機通信設計・AGV通信案マージ済み（方式や閾値、チーム契約は未確定）。
+今回 V-A純粋幾何実装・合成試験作成：vision/models.py, transforms.py, triangulation.py, tests/test_vision_geometry.py。詳細vision_geometry_implementation.md。新規試験未実測、独立レビュー未実施。実機操作なし。光線対応/歪み補正は入力前提、数値候補のみ、実運用ターゲット/安全証拠ではない。
+ローカル一覧のユーザー報告：feature/t09-offline-adapter、3015660、変更/未登録なし。root best.pt約6.54MB、camera_params.npz、yolov8n.ptあり。dataset/runs/calibration/images/config等存在、詳細内容・重みクラス・品質未確認。削除/移動/登録なし。追加一覧待ち。PC固有パスは記録しない。
+## 次
+1. 指定環境で新規合成試験1回、HEAD・sys.executable・件数・ExitCodeを受領→失敗なら修正案/必要承認、結果記録・PRマージ承認を得る。
+2. V-B校正管理、V-C保存画像/カメラ・YOLO/ArUco、V-D照合/ID/統括境界は別承認。実機アダプタ候補と安全確認、チームとのAGV接続契約も別工程。AGV内部は別担当。
+3. 物理停止・FW/工具/配置など未確認の間は実機禁止。実機前の独立安全レビュー必須。Claude通常利用なし。
+## 承認
+ユーザー承認：PR #18マージ、画像共通型・座標変換・2視点計算・仮想試験、自己レビュー・引き継ぎ更新・commit/push/PR、報告形式変更。実機操作・ローカル削除移動・安全条件確定・AGV内部・新実装PRマージは対象外。過去の承認はdecisions.mdとGit履歴。次の作業は末尾で承認依頼。

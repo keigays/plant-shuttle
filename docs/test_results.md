@@ -194,3 +194,5 @@ Claude Code静的差分レビュー対象 4b25ebb → 67d2222。重大0、重要
 
 ## 2026-12-03 V-A 試験準備（未実施）
 feature/vision-geometryのtests/test_vision_geometry.py。対象は新規純粋幾何、指定Windows Anaconda plant-shuttle Python 3.14.10で -m unittest discover -s tests -p test_vision_geometry.py -v を1回予定。21メソッド予定（実際の収集数・ExitCode未確認）。実行ログ未受領、合否未判定。既存333件は過去のコードに対する結果。既存アーム/排他コード変更なし、無理由再試験なし。実機・独立レビューなし。
+
+2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのSHA256一致、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。

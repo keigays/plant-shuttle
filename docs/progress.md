@@ -16,3 +16,5 @@ PR #17はmain反映済み。画像クラス図・詳細設計/テスト仕様、
 
 ## 2026-12-03 V-A 座標計算基盤
 PR #18マージ済み（1bc90c7）。専用ブランチfeature/vision-geometryに純粋共通型・座標変換・2光線推定・合成試験を実装。新規試験未実測、マージ未承認。詳細vision_geometry_implementation.md / HANDOFF.md。カメラ・YOLO・ArUco・実機安全・AGV内部は未変更。ユーザー報告でbest.pt/NPZのローカル存在確認、内容未確認。
+
+2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのSHA256一致、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。

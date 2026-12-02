@@ -13,3 +13,5 @@ PR #17 管理整備マージ済み。PR #18 画像設計・環境校正・実機
 3. 物理停止・FW/工具/配置など未確認の間は実機禁止。実機前の独立安全レビュー必須。Claude通常利用なし。
 ## 承認
 ユーザー承認：PR #18マージ、画像共通型・座標変換・2視点計算・仮想試験、自己レビュー・引き継ぎ更新・commit/push/PR、報告形式変更。実機操作・ローカル削除移動・安全条件確定・AGV内部・新実装PRマージは対象外。過去の承認はdecisions.mdとGit履歴。次の作業は末尾で承認依頼。
+
+2026-12-03 ユーザー実測: HEAD 2b598b486670610e65b731dcd55298ae1f083a02、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_geometry.py -v、21/21成功、0.048秒、ExitCode 0、1回、追加反復なし。実機精度・安全は未確認。best.ptとruns/flower/train_300/weights/best.ptのSHA256一致、両方保全。ユーザーは記録後のPR19マージとV-B実装・試験・PR作成を承認、新規PRマージは対象外。

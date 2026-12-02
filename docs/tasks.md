@@ -23,3 +23,6 @@ PR #19 main反映（8a9ca74）、V-A実測21件成功。V-B候補校正機能・
 
 ## 2026-12-03 V-C
 PR #21 main反映（6f673d2）、V-B 23/23成功。PR #20未採用・保全。V-C画像取得/YOLO/ArUco候補実装、合成試験22メソッド、未実測。詳細vision_observation_implementation.md。指定環境で -m unittest discover -s tests -p test_vision_observation.py -v を1回予定。既存コード・安全条件不変。実機・実モデル・有効化・新PRマージ対象外。
+
+## 2026-12-03 V-D
+PR22 main反映（ce021e4）、V-C22件成功。V-D保存/合成画像の照合・巡回内ID・数値候補統合を実装、14試験未実測。指定環境で -m unittest discover -s tests -p test_vision_integration.py -v を1回予定。詳細vision_integration_implementation.md。既存コード不変、実機・安全条件・新PRマージ対象外。

@@ -47,3 +47,6 @@ NPZ構造確認成功、SHA256 c45d695ac6e203911574b2e2634a22b811a949210f9698513
 
 ## 2026-12-03 V-E3準備
 PR24 main反映（69ebc67）、V-E1/E2保存画像推論/NPZ構造確認成功、精度未評価。カメラ単体プレビュー・GPU指定・補正座標・FPS・表示改善を実装。8合成試験未実測、指定環境で -m unittest discover -s tests -p test_vision_live_evaluation.py -v を予定。詳細vision_live_evaluation.md。実カメラ起動・安全/精度基準確定・新PRマージ対象外。
+
+## V-E3 無接続試験・GPU認識確認（2026-12-03）
+ユーザー提供ログ：HEAD 722b7d132f705a106072d9037a688373ebf0e134、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_live_evaluation.py -v、8/8成功、0.088秒、ExitCode 0、1回、追加反復なし。累計425件は各工程の合計。PyTorch 2.14.1+cu126、CUDA available True、NVIDIA GeForce RTX 4050 Laptop GPU、cuda:0候補。GPU認識のみ、実推論速度未測定。ユーザーは結果記録、試験済みコード不変かつ重大問題なしを条件とするPR25マージ、USBカメラ単体接続/起動・GPU YOLO・処理FPS・表示確認を承認。カメラは学校で使用可能、現時点で実測未実施。アーム/AGV操作、再学習、ローカル削除移動、安全条件/実機精度基準確定は対象外。

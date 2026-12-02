@@ -1,7 +1,13 @@
 # 開発再開ガイド（最新要約）
-2026-12-03。main基準69ebc67081f8f28d5d4097ccca141b0c294bc203、PR24マージ済み。作業ブランチ feature/vision-live-evaluation。最新HEAD/PRはGitHub照合。AGENTS.md→本書→対象仕様。
-PR16アーム無接続333件、PR19 V-A21件、PR21 V-B23件、PR22 V-C22件、PR23 V-D14件、PR24 V-E準備4件成功（5ddb21ec43f424ac33e45066efc182d64ee86d7e、0.085秒、ExitCode0）。指定Windows Anaconda plant-shuttle Python3.14.10、累計417は別工程合計。PR20別案未採用保全。
-V-E1実モデルCPU保存画像1枚でpistil12検出（平均信頼度0.86707032、精度ではない）。初回flower不一致エラーも記録。クラス3種Back_of_SBflower/Front_of_SBflower/pistil、受粉位置候補はpistilのbbox中心と承認。V-E2 NPZ構造確認成功1280x720 RMS0.5961254312519811、機器同一性/物理精度未確認。詳細test_results.md。モデル/校正資産保全。
-V-E3カメラ単体プレビュー実装、8合成試験未実測。vision_live_evaluation.md参照。実カメラ起動未承認、新PRマージ未承認。実機精度、校正有効化、真正撮影鮮度、硬期限、混在ボード、新規花登録、統括未完。T09 M1/M2、N1、停止手段、周期監視、新環境ARM証拠、帰還経路未解決。
-次：指定環境で新規試験、結果記録とマージ承認、カメラ単体試験の別承認。実機前の安全ゲート/必要独立レビュー維持、AGV内部は別担当。
-承認：PR24結果記録・条件付きマージ、pistil方針、カメラ単体検証ツール/GPU/表示/補正/FPS・自己レビュー・文書・commit/push/PR。実カメラ起動、アーム/AGV操作、再学習、ローカル削除移動、安全/実機精度基準確定、新PRマージは禁止。
+2026-12-03。PR #25の試験済みコード722b7d132f705a106072d9037a688373ebf0e134。結果記録後に条件付きマージする段階。再開時はGitHubの実際のmain HEADとPR25の状態を必ず照合し、本書の記述だけでマージ済みと判断しない。AGENTS.md→本書→対象仕様、progress/tasks/decisions関連箇所。新チャットでもGitHubを正本とする。
+## 目的と分担
+プラントシャトル：育成ステーションと受粉ステーションをAGVが植物台を持ち上げて往復、固定カメラとDOBOT Magician V2で造花への模擬受粉。2027年2月上旬完成目標、2月下旬発表。AGV内部はチームメンバー、本人＋AIは画像/アーム/システム統括。PC各ステーション。詳細project_overview.md、roadmap.md、open_questions.md、vision_design.md、agv_interface_proposal.md。安全・要求変更・TBDは人の承認。
+## 現在地と証拠
+PR16 アーム無接続333件（3015660）、PR19 V-A21件、PR21 V-B23件、PR22 V-C22件、PR23 V-D14件、PR24 V-E準備4件、PR25 V-E3準備8件成功。累計425は別工程の合計で一括実行ではない。指定Windows Anaconda plant-shuttle Python3.14.10。最新8件0.088秒 ExitCode0。PyTorch2.14.1+cu126、CUDA True、RTX4050 Laptop GPU認識済み、GPU実推論未測定。PR20校正別案は未採用・保全。過去試験の証拠はtest_results.md、判断はdecisions.md。
+V-E1 保存画像flower1.jpg 1254x1254でCPU、confidence0.5、pistil12検出、平均信頼度0.86707032（精度でない）、画像出力成功。モデルクラスはBack_of_SBflower/Front_of_SBflower/pistil。pistil bbox中心を受粉候補に使用する方針承認済み。正解ラベルとの比較未実施。V-E2 root camera_params.npz構造確認成功1280x720 RMS0.5961254312519811、機器同一性・実精度未確認。best.ptとruns/flower/train_300/weights/best.ptは同じSHA256、両方保全。資産はローカル/Git除外、画像原本・モデル・校正データを無断アップロード/削除しない。
+## 次の人の作業（学校）
+USBカメラ単体試験はユーザー承認済み、学校で使用可能。まだ起動/実測していない。アーム/AGVは非動作・接続不要。同じ校正時カメラ、レンズ設定、1280x720を確認。カメラ番号は現物で確認（旧実験の1は候補のみ）。vision/evaluate_live.pyのCLIを使用、cuda:0、pistil、試行用confidence0.5。数値逆投影許容差と診断期限は実験設定であり安全/物理合否基準ではない。下記手順はvision_live_evaluation.mdにも追記。映像、検出、raw/corrected、FPS近似表示、終了とカメラ解放を確認し、画面/ログ、カメラ同一性、照明/対象/解像度、エラーを報告。Q/Escで終了、ハング時は診断を中断し旧画像を根拠にしない。同期read/推論の硬期限と真の撮影鮮度は保証されない。アーム座標・動作許可なし。
+## 残り
+V-E4 ArUco実測、E5 2視点XYZ独立測定、E6 外部校正、校正有効化、混在ボード、新規花ID登録/日跨ぎ、真正鮮度、統括連携。T09 M1/M2、N1、現場停止手段、周期監視、新環境ARM証拠、帰還経路未解決。実機アーム前に必要独立レビュー・安全ゲート。AGV内部は別担当。カメラ待ちの間の新規アーム/統括開発は別承認。
+## 承認範囲
+今回：8件/GPU結果記録、条件付きPR25マージ、カメラ単体接続起動・GPU推論/FPS/表示確認。対象外：アーム/AGV操作、再学習、ローカル削除移動、安全条件・実機精度基準確定。新規実装は承認されていない。報告は人向け日本語、AI詳細はGitHub、承認は末尾。Claude Codeは必要な独立レビューに限定。同一試験反復は不要、必要な安全試験は省かない。

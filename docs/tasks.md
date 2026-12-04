@@ -38,3 +38,6 @@ main 3d98c3c、ユーザー報告6/6確認、画面5.8 FPS瞬間値、6件検出
 
 ## 2026-12-04 PR26試験結果
 ユーザー実測 HEAD 5140e599a3e83a7fe0f78e0d2c7b8197d325eeca、Windows Anaconda plant-shuttle Python3.14.10、-m unittest discover -s tests -p test_vision_marker_comparison.py -v、5/5成功、0.082秒、ExitCode0、1回。累計430は別工程合計。既存実カメラプレビューconf0.25で近い印刷写真3検出（0.508/0.489/0.472）、遠い写真1検出（0.267）、両画面6.0 FPS瞬間値。距離mm、原画像、正解ラベルなし。低い閾値でも検出漏れ、原因未確定。ユーザー承認：記録、条件付きPR26マージ、推論サイズ切替、全3クラス表示、Sキー原画像保存、設定比較、試験・自己レビュー・文書・commit/push/PR。再学習・校正変更・アーム/AGV操作・新PRマージ・新規プログラム実機起動禁止。
+
+## 2026-12-05 最新追補
+花認識性能改善を最優先（P07、Q08）。PR26反映、430件段階別成功。認識比較・データ監査を実装、8合成試験未実行。現状・承認はHANDOFF.md、詳細vision_recognition_diagnostics.md。旧記述は当時の履歴。実機・再学習・校正変更・新PRマージ対象外。

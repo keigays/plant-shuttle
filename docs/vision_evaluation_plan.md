@@ -14,3 +14,13 @@ AGVなしでも手で台を移動し静止して2画像を保存可。花また�
 実機安全ゲート・独立レビュー後、既知点の登録/独立検証、校正有効化、配置変更後再校正、造花への接触・粉付着を測る。生物学的受粉とは別。現場停止手段未確認の間はアーム操作しない。
 ## 今回のツール
 vision/evaluate_saved.pyを -m vision.evaluate_saved で明示実行。intrinsicsは読取のみ。detectは既知SHAの信頼済みローカル.ptと保存画像だけを扱い、my_test_images内の新規PNGに描画。原本上書きなし、GUIなし、画像はGit除外のまま。出力IDは画像内の検出番号、永続花IDではない。実モデル内部の依存挙動・クラス名は未実測。CPUを初回試行案とし、実行値を記録。構造検査は有効化でない。新規4合成試験未実行、実モデル/NPZも未実測。既存コード変更なし。
+
+## 2026-12-05 E4/E5 実測準備（Q04/Q06、P08/P09）
+PR30 main反映439b8a1。印刷写真実験一区切り、造花評価まで再学習保留。ArUco最優先。既存evaluate_markers/marker_evaluation/markersを静的確認。既存ライブCLIは未変更。新規xyz_evaluation/evaluate_xyzはA/B manifestと原PNGのSHA、校正SHA、同一カメラ/epoch/環境/解像度/台/限界、別画像/順序、保存角点からの再推定・保存姿勢一致を確認。手指定対応点を歪み補正し台座標の最近接光線中点を算出、独立測定値と軸別/3D誤差・平均/RMSE/最大・拒否数を比較。運用停止証拠を捏造しないため診断専用計算、既存triangulationと同じ数式だが別実装（同一性試験は今後）。閾値は全て明示、物理合格なし。6合成試験未実行、manifest実ファイル再生・GUI・実測未実施。カメラ起動は別承認。実物辞書、ID、黒枠寸法、配置、原点、カメラ同一性、試験閾値、測定点の座標が未確定。再学習・校正変更・アーム/AGV・新PRマージ禁止。
+
+### E4/E5 初回実測手順（提案・実機未承認）
+1. カメラ固定、アーム/AGV停止・非使用。実物の台ボード辞書・ID・黒外枠一辺・各角点の台座標を測る。コードは各マーカーの検出順4点を+Zから見て反時計回り、Z=0の正方形とする。印刷物の向きと右手座標系を照合。別ボードは画面から外す。NPZ同一機器/設定確認。仮の寸法を使わない。
+2. 既存evaluate_markersの引数（board/intrinsics/camera-index/min-markers/max-corner-error-px/min-solution-gap-px/axis-mm/output-name/camera-preview-authorized）を人と合意後に実行。A保存、台を手で水平移動し静止、B保存。固定した測定点が両画像で見えること。指令距離を真値にしない。原PNGとmanifestを保全。
+3. マーカー角点とは独立した固定測定点（高さの異なる複数点を推奨）を定規等で台座標mmで実測。A/B raw.png上で同一物理点の原画像pxを記録。測定器、分解能、原点、測定誤差を記録。画像上の位置は手指定、YOLO不要。現段階で点クリックGUIなし。
+4. ローカル measurements JSON: image_a_sha256/image_b_sha256（各manifestのimage_sha256）、board_id/board_revision、points配列（point_id,uv_a_px:[u,v],uv_b_px:[u,v],measured_p_mm:[x,y,z]）。my_test_images内に保存、公開しない。実測値なしで仮値を入れない。
+5. python -m vision.evaluate_xyz --session <A/B親> --intrinsics <NPZ> --measurements <JSON> --min-baseline-mm <値> --min-ray-angle-deg <値> --min-depth-mm <値> --max-reprojection-error-px <値> --max-pose-error-px <値> --max-ray-gap-mm <値> --roundtrip-limit-px <値>。全閾値は別途合意、未確定。結果は診断のみ。拒否も分母に含め、平均は推定成功点だけ。複数高さ/距離/基線で繰り返す。物理許容値は工具・接触条件から別決定。

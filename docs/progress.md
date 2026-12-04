@@ -50,3 +50,9 @@ PR24 main反映（69ebc67）、V-E1/E2保存画像推論/NPZ構造確認成功�
 
 ## V-E3 無接続試験・GPU認識確認（2026-12-03）
 ユーザー提供ログ：HEAD 722b7d132f705a106072d9037a688373ebf0e134、Windows Anaconda plant-shuttle Python 3.14.10、-m unittest discover -s tests -p test_vision_live_evaluation.py -v、8/8成功、0.088秒、ExitCode 0、1回、追加反復なし。累計425件は各工程の合計。PyTorch 2.14.1+cu126、CUDA available True、NVIDIA GeForce RTX 4050 Laptop GPU、cuda:0候補。GPU認識のみ、実推論速度未測定。ユーザーは結果記録、試験済みコード不変かつ重大問題なしを条件とするPR25マージ、USBカメラ単体接続/起動・GPU YOLO・処理FPS・表示確認を承認。カメラは学校で使用可能、現時点で実測未実施。アーム/AGV操作、再学習、ローカル削除移動、安全条件/実機精度基準確定は対象外。
+
+## 2026-12-04 V-E3実機報告とV-E4準備
+main 3d98c3c、ユーザー報告6/6確認、画面5.8 FPS瞬間値、6件検出（印刷写真）、信頼度0.502–0.768。det8/12中心間約4.6px、重複疑い。遠距離で検出困難との報告、原因未確定。カメラ同一性・平均FPS・精度未評価。新規比較CLIは保存画像、距離手入力、imgsz/conf比較、重なり候補報告、原本保全。ArUco CLIは明示ボードJSON、ID/角点番号/XYZ/回転ベクトル/軸、A/B原画像と姿勢保存。新規実機起動・再学習・校正変更・アーム/AGV・新PRマージ禁止。5合成テスト未実行。実測比較未実施。詳細docs/vision_marker_comparison.md。
+
+## 2026-12-04 PR26試験結果
+ユーザー実測 HEAD 5140e599a3e83a7fe0f78e0d2c7b8197d325eeca、Windows Anaconda plant-shuttle Python3.14.10、-m unittest discover -s tests -p test_vision_marker_comparison.py -v、5/5成功、0.082秒、ExitCode0、1回。累計430は別工程合計。既存実カメラプレビューconf0.25で近い印刷写真3検出（0.508/0.489/0.472）、遠い写真1検出（0.267）、両画面6.0 FPS瞬間値。距離mm、原画像、正解ラベルなし。低い閾値でも検出漏れ、原因未確定。ユーザー承認：記録、条件付きPR26マージ、推論サイズ切替、全3クラス表示、Sキー原画像保存、設定比較、試験・自己レビュー・文書・commit/push/PR。再学習・校正変更・アーム/AGV操作・新PRマージ・新規プログラム実機起動禁止。

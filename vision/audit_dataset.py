@@ -6,6 +6,16 @@ import math
 from collections import Counter,defaultdict
 from pathlib import Path, PureWindowsPath
 
+def size_distribution(values):
+    """Half-open 10px bins, including empty bins, for finite nonnegative sizes."""
+    counts=Counter()
+    for value in values:
+        if not math.isfinite(value) or value<0:
+            raise ValueError("invalid size")
+        counts[int(value//10)]+=1
+    return [{"lower_px":10*i,"upper_px_exclusive":10*(i+1),"count":counts[i]}
+            for i in range(max(counts,default=-1)+1)]
+
 def audit(root):
     import cv2
     import numpy as np
@@ -76,6 +86,9 @@ def audit(root):
             return {"min":float(np.min(v)),"median":float(np.median(v)),"max":float(np.max(v))}
         report["splits"][split]={"images":n,"resolutions":dict(resolutions),"labels":dict(counts),
             "box_sizes":{str(k):{name:stats([v[i] for v in vals]) for i,name in enumerate(("width_px","height_px","area_fraction","short_side_at_640_approx_px"))} for k,vals in sizes.items()}}
+        pistil_ids=[k for k,v in names.items() if v=="pistil"]
+        report["splits"][split]["pistil_short_side_distribution_640_px"]={
+            str(k):size_distribution(v[3] for v in sizes[k]) for k in pistil_ids}
     report["cross_split_exact_duplicates"]=[v for v in hashes.values() if len({s for s,_ in v})>1]
     return report
 

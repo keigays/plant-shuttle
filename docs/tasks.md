@@ -32,3 +32,6 @@ PR23 main反映（109f08b）、V-D14件成功。保存画像検出/描画、NPZ�
 
 ## 2026-12-03 V-E3準備
 PR24 main反映（69ebc67）、V-E1/E2保存画像推論/NPZ構造確認成功、精度未評価。カメラ単体プレビュー・GPU指定・補正座標・FPS・表示改善を実装。8合成試験未実測、指定環境で -m unittest discover -s tests -p test_vision_live_evaluation.py -v を予定。詳細vision_live_evaluation.md。実カメラ起動・安全/精度基準確定・新PRマージ対象外。
+
+## 2026-12-04 V-E3実機報告とV-E4準備
+main 3d98c3c、ユーザー報告6/6確認、画面5.8 FPS瞬間値、6件検出（印刷写真）、信頼度0.502–0.768。det8/12中心間約4.6px、重複疑い。遠距離で検出困難との報告、原因未確定。カメラ同一性・平均FPS・精度未評価。新規比較CLIは保存画像、距離手入力、imgsz/conf比較、重なり候補報告、原本保全。ArUco CLIは明示ボードJSON、ID/角点番号/XYZ/回転ベクトル/軸、A/B原画像と姿勢保存。新規実機起動・再学習・校正変更・アーム/AGV・新PRマージ禁止。5合成テスト未実行。実測比較未実施。詳細docs/vision_marker_comparison.md。

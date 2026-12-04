@@ -4,21 +4,25 @@ import hashlib
 import json
 import math
 from collections import Counter,defaultdict
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 def audit(root):
     import cv2
     import numpy as np
     import yaml
     root=Path(root).resolve()
-    data=yaml.safe_load((root/"data.yaml").read_text(encoding="utf-8"))
+    config=root/"data.yaml"
+    if not config.resolve().is_relative_to(root): raise ValueError("config escapes root")
+    data=yaml.safe_load(config.read_text(encoding="utf-8-sig"))
     names=data["names"]
     if isinstance(names,list): names=dict(enumerate(names))
     if not isinstance(names,dict) or not names or any(type(k) is not int or not isinstance(v,str) for k,v in names.items()):
         raise ValueError("invalid class map")
     if data.get("nc",len(names))!=len(names): raise ValueError("nc mismatch")
-    if data.get("path") not in (None,"","."): raise ValueError("explicit dataset root required; YAML path unsupported")
-    report={"names":names,"splits":{},"issues":[]}
+    # Explicit --root is authoritative; never follow the training YAML path.
+    report={"names":names,"splits":{},"issues":[],
+            "root_policy":"explicit_root_only",
+            "yaml_path_ignored":data.get("path") not in (None,"",".")}
     hashes=defaultdict(list)
     for split in ("train","val","test"):
         if split not in data: continue
@@ -27,8 +31,15 @@ def audit(root):
         value=data[split]
         if not isinstance(value,str): raise ValueError("directory split required")
         p=Path(value)
-        candidates={q.resolve() for q in (root/p,root/str(value).removeprefix("../")) if q.is_dir()}
-        candidates={q for q in candidates if q.is_relative_to(root)}
+        if p.is_absolute() or PureWindowsPath(value).drive or PureWindowsPath(value).root:
+            raise ValueError("absolute split path unsupported")
+        # A single leading ../ is a known export layout alias, not permission
+        # to inspect the parent directory. Reject all remaining traversal.
+        relative=Path(value.replace("\\","/").removeprefix("../"))
+        if ".." in relative.parts or relative.is_absolute():
+            raise ValueError("split traversal unsupported")
+        candidate=(root/relative).resolve()
+        candidates={candidate} if candidate.is_relative_to(root) and candidate.is_dir() else set()
         if len(candidates)!=1: raise ValueError("split directory missing or ambiguous: "+split)
         images=candidates.pop()
         if images.name!="images": raise ValueError("images directory required")

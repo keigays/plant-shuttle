@@ -59,3 +59,6 @@ main 3d98c3c、ユーザー報告6/6確認、画面5.8 FPS瞬間値、6件検出
 
 ## 2026-12-05 最新追補
 花認識性能改善を最優先（P07、Q08）。PR26反映、430件段階別成功。認識比較・データ監査を実装、8合成試験未実行。現状・承認はHANDOFF.md、詳細vision_recognition_diagnostics.md。旧記述は当時の履歴。実機・再学習・校正変更・新PRマージ対象外。
+
+## PR27 初版実測と修正（2026-12-05）
+対象59a2b3d8db15322edb86df2c0b65eac664e4986b、指定環境Python3.14.10。認識診断6/6成功0.100秒ExitCode0。データ監査初回2件ModuleNotFoundError yaml（0.028秒ExitCode1）、pip show PyYAML未検出、pip check問題報告なし。ユーザーによる依存追加後2/2成功0.165秒ExitCode0（PyYAML版未報告）。旧段階合計438件、同一一括試験ではない。実データ監査は絶対path拒否で失敗。設定はtrain/images、valid/images、test/images、3クラス、ローカル絶対pathは記録しない。修正：明示rootを正としYAML pathは無視、相対splitだけroot内へ解決、先頭../の既知形式のみroot内別名として扱う。外部split拒否、原設定不変。データ監査4件（既存2＋追加2）再実測待ち、認識6件コード不変のため反復不要。実データ集計未取得。PR27未マージ、実機・再学習・校正変更禁止。

@@ -35,3 +35,25 @@ class DatasetAuditTests(unittest.TestCase):
             result=audit(root)
             self.assertEqual(len(result["issues"]),2)
             self.assertEqual(result["splits"]["train"]["images"],2)
+
+    def test_explicit_root_ignores_stale_yaml_path(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"data.yaml").write_text("path: C:/obsolete/dataset\ntrain: train/images\nval: valid/images\ntest: test/images\nnc: 3\nnames:\n  0: Back_of_SBflower\n  1: Front_of_SBflower\n  2: pistil\n",encoding="utf-8")
+            for split in ("train","valid","test"):
+                (root/split/"images").mkdir(parents=True)
+                (root/split/"labels").mkdir()
+            before=(root/"data.yaml").read_bytes()
+            result=audit(root)
+            self.assertTrue(result["yaml_path_ignored"])
+            self.assertEqual(set(result["splits"]),{"train","val","test"})
+            self.assertEqual(result["names"][2],"pistil")
+            self.assertEqual((root/"data.yaml").read_bytes(),before)
+
+    def test_reject_external_split(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            for value in ("../../outside/images","C:/outside/images","/outside/images"):
+                (root/"data.yaml").write_text(f"train: {value}\nnames: [pistil]\n",encoding="utf-8")
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    audit(root)

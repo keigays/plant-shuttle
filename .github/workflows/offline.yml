@@ -1,0 +1,27 @@
+name: Offline tooling smoke test
+on:
+  pull_request:
+    paths:
+      - 'tools/run_offline.py'
+      - 'tests/test_offline_runner.py'
+      - '.github/workflows/offline.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run allowlisted standard-library tests
+        run: python3 tools/run_offline.py --ci
+      - name: Preserve synthetic test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-results
+          path: my_test_images/offline_*/
+          retention-days: 30
+          if-no-files-found: warn

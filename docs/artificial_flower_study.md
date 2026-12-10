@@ -27,3 +27,6 @@ tests/test_dataset_capture_plan.py を指定環境で実行予定。未実行。
 
 ## 2026-12-10 AF切替UI改善
 本人要望：AF状態が分からないため同一ボタンで切替。ライブ画面右側のクリックボタンとTキーで取得値0/1を反転、ON/OFF/UNKNOWNおよび直近切替結果を表示。状態不明なら反転禁止、明示A/Mを維持。設定戻り値と読戻しが両方成功した場合のみドライバ応答OKと表示（光学的確認ではない）。4合成試験追加、計11件指定環境未実行。クリック実機未確認。その他禁止事項維持。
+
+## 2026-12-10 DirectShow AF読戻し修正
+本人実機ログ: initial AF=1.0 focus=512.0、M要求0、before=1.0 after=2.0 set=true、旧readback_matches=false。Microsoft CameraControlFlags https://learn.microsoft.com/ja-jp/windows/win32/api/strmif/ne-strmif-cameracontrolflags はAuto=1 Manual=2。要求0/1は維持、読戻し1=ON、0/2=OFF（既存0互換）、その他UNKNOWN。AFのみ意味で一致判定、フォーカス数値は従来の数値一致。既存UIと手動ゲートに共通判定適用。本人ログ再現等3試験追加、計14件未実行。実機光学変化・カメラ範囲未確認。禁止事項維持、PR33未マージ。

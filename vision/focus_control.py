@@ -11,7 +11,7 @@ def read_value(backend, prop):
 
 
 def autofocus_label(value):
-    return "ON" if value == 1 else "OFF" if value == 0 else "UNKNOWN"
+    return "ON" if value == 1 else "OFF" if value in (0, 2) else "UNKNOWN"
 
 
 def switch_label(result):
@@ -32,33 +32,36 @@ class FocusControl:
         return {"autofocus_reported": read_value(self.backend, self.af_prop),
                 "focus_reported": read_value(self.backend, self.focus_prop)}
 
-    def _set(self, prop, value):
+    def _set(self, prop, value, *, expected_mode=None):
         before = read_value(self.backend, prop)
         try:
             accepted = bool(self.backend.set(prop, value))
         except Exception:
             accepted = False
         after = read_value(self.backend, prop)
+        matches = (autofocus_label(after) == expected_mode if expected_mode is not None
+                   else after is not None and abs(after-value)<1e-6)
         return {"requested": value, "before": before, "after": after,
                 "set_returned_true": accepted,
-                "readback_matches": after is not None and abs(after-value)<1e-6,
+                "readback_matches": matches,
                 "changed": before is not None and after is not None and before != after}
 
     def autofocus(self, enabled):
         if type(enabled) is not bool:
             raise ValueError("boolean required")
-        return self._set(self.af_prop, int(enabled))
+        return self._set(self.af_prop, int(enabled), expected_mode="ON" if enabled else "OFF")
 
     def toggle(self):
         current = read_value(self.backend, self.af_prop)
-        if current not in (0, 1):
+        mode = autofocus_label(current)
+        if mode == "UNKNOWN":
             return {"blocked": "autofocus state unknown"}
-        return self.autofocus(current == 0)
+        return self.autofocus(mode == "OFF")
 
     def adjust(self, delta):
         if type(delta) is not int or delta not in (-10,-1,1,10):
             raise ValueError("invalid step")
-        if read_value(self.backend, self.af_prop) != 0:
+        if autofocus_label(read_value(self.backend, self.af_prop)) != "OFF":
             return {"blocked": "autofocus must report off"}
         current = read_value(self.backend, self.focus_prop)
         if current is None or current < 0:

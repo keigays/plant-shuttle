@@ -316,3 +316,6 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 ## PR33 指定環境試験・現物確認（2026-12-10）
 ユーザー提供ログ HEAD a1737beb6a7579a267a366ebd25b8c3e3604c9dc、Windows Anaconda plant-shuttle Python3.14.10、test_dataset_capture_plan.py 6/6 0.001s ExitCode0、test_distance_study.py 4/4 0.012s ExitCode0。段階別累計466件（同時回帰ではない）。花一輪22mm、中心6mm、カメラindex1、斜め上角度不明。本人Get-FileHashでルートbest.ptとruns/flower/train_300/weights/best.ptが既知SHA256 5113104a49785a922c1de0fda0158b5c5ad190363dde647ad2ca258490a35499 に一致。根拠は本人報告。撮影・推論未実施。PR33未マージ。
 追加変更：撮影前プレビュー、Sで静止・再度Sで確定、Rで撮り直し、Q/Escで中止。確定した元フレームを保存、描画はコピーのみ。追加3合成試験作成、変更後distance_study計7件未実行。GUI実測なし、独立レビューなし。旧6件はコード変更なし。検証カメラ起動承認済み、アーム/AGV・再学習・校正変更・環境変更・未承認マージは禁止。
+
+## 2026-12-10 DirectShow AF読戻し修正
+本人実機ログ: initial AF=1.0 focus=512.0、M要求0、before=1.0 after=2.0 set=true、旧readback_matches=false。Microsoft CameraControlFlags https://learn.microsoft.com/ja-jp/windows/win32/api/strmif/ne-strmif-cameracontrolflags はAuto=1 Manual=2。要求0/1は維持、読戻し1=ON、0/2=OFF（既存0互換）、その他UNKNOWN。AFのみ意味で一致判定、フォーカス数値は従来の数値一致。既存UIと手動ゲートに共通判定適用。本人ログ再現等3試験追加、計14件未実行。実機光学変化・カメラ範囲未確認。禁止事項維持、PR33未マージ。

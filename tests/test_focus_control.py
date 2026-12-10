@@ -58,3 +58,33 @@ class FocusTests(unittest.TestCase):
         self.assertEqual(autofocus_label(1),"ON")
         self.assertEqual(autofocus_label(None),"UNKNOWN")
         self.assertEqual(switch_label(self.c.toggle()),"OK (driver readback)")
+
+    def test_dshow_observed_manual_flag(self):
+        class DirectShowFake(Fake):
+            def set(self,p,v):
+                return super().set(p,2 if p==1 and v==0 else v)
+        backend=DirectShowFake()
+        backend.values[2]=512
+        c=FocusControl(backend,1,2)
+        self.assertEqual(c.snapshot(),{"autofocus_reported":1,"focus_reported":512})
+        r=c.toggle()
+        self.assertEqual((r["requested"],r["before"],r["after"]),(0,1,2))
+        self.assertTrue(r["set_returned_true"])
+        self.assertTrue(r["readback_matches"])
+        self.assertEqual(switch_label(r),"OK (driver readback)")
+        self.assertEqual(autofocus_label(2),"OFF")
+        self.assertEqual(c.adjust(10)["after"],522)
+        self.assertEqual(c.toggle()["after"],1)
+
+    def test_dshow_manual_flag_not_numeric_focus_match(self):
+        self.fake.values[1]=2
+        self.fake.values[2]=2
+        self.fake.apply=False
+        self.assertFalse(self.c.adjust(-1)["readback_matches"])
+
+    def test_unknown_flags_block_manual(self):
+        for flag in (-1,3,16,float("nan")):
+            self.fake.values[1]=flag
+            self.assertEqual(autofocus_label(self.c.snapshot()["autofocus_reported"]),"UNKNOWN")
+            self.assertIn("blocked",self.c.adjust(1))
+            self.assertIn("blocked",self.c.toggle())

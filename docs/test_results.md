@@ -319,3 +319,6 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-10 DirectShow AF読戻し修正
 本人実機ログ: initial AF=1.0 focus=512.0、M要求0、before=1.0 after=2.0 set=true、旧readback_matches=false。Microsoft CameraControlFlags https://learn.microsoft.com/ja-jp/windows/win32/api/strmif/ne-strmif-cameracontrolflags はAuto=1 Manual=2。要求0/1は維持、読戻し1=ON、0/2=OFF（既存0互換）、その他UNKNOWN。AFのみ意味で一致判定、フォーカス数値は従来の数値一致。既存UIと手動ゲートに共通判定適用。本人ログ再現等3試験追加、計14件未実行。実機光学変化・カメラ範囲未確認。禁止事項維持、PR33未マージ。
+
+## 2026-12-10 学習候補画像収集
+本人承認：USB撮影専用、自動/手動、間隔、AF再利用、枚数・条件・保存管理、初期1000枚、注釈効率化、実装試験文書commit/push。dataset_collector は開始時停止、Space/クリック開始停止、S手動、間隔0.5/1/2/3/5秒、AF切替と相対調整時は自動停止、目標で停止、PNG+個別JSON、UUID、条件/group、同条件resume、既存ハッシュ検証。保存はmy_test_images/training_capture/<session>限定。基準baseline_30は別保管、学習禁止。同じ鉢は同一group、近似画像の漏洩防止は後続選別が必要。dataset_labels は既存独立注釈GUIを再利用し任意枚数を順次、JSONと正規化YOLO txt出力、途中再開。クラス順Back/Front/pistilは既存定数順、学習前に元data.yamlと照合必要。自動ラベル/類似画像除外/分割実行は未実装。7合成試験作成、指定環境未実行。GUI/実機/独立レビュー未確認。カメラ以外の実機・再学習・校正・環境変更・未承認マージ禁止。1000枚は目標で保証なし。

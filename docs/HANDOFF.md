@@ -55,3 +55,6 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-10 DirectShow AF読戻し修正
 本人実機ログ: initial AF=1.0 focus=512.0、M要求0、before=1.0 after=2.0 set=true、旧readback_matches=false。Microsoft CameraControlFlags https://learn.microsoft.com/ja-jp/windows/win32/api/strmif/ne-strmif-cameracontrolflags はAuto=1 Manual=2。要求0/1は維持、読戻し1=ON、0/2=OFF（既存0互換）、その他UNKNOWN。AFのみ意味で一致判定、フォーカス数値は従来の数値一致。既存UIと手動ゲートに共通判定適用。本人ログ再現等3試験追加、計14件未実行。実機光学変化・カメラ範囲未確認。禁止事項維持、PR33未マージ。
+
+## 2026-12-10 造花基準評価（承認済み）
+現状モデル固定、30枚を評価専用holdoutとして学習に混ぜない。同一鉢の探索的評価、一般化未保証。既存live Sで30枚 raw_*.png 保存、異なる向き・固定距離/ピントを本人確認。baseline_study annotate は予測なし、1裏2表3中心、ドラッグbbox、中心のみ独立クリック、Z 2倍、W/A/X/Dパン、U取消、C全可視確認、S保存次へ、Q中断・再開。判別不能な対象は撮影し直し、完全注釈できる画像のみ採用。evaluate は30枚の原画像SHA重複拒否、全ラベルSHA/解像度/完了確認後既知モデルfull1280/conf.25、IoU.5信頼度順1対1、表裏統合と個別・pistil、micro集計、重複FP候補、中心誤差、推論時間、JSON/Markdown/描画。距離650mm目安、515は仮。学習前後比較用ラベル・原画像固定、将来モデル許可は別途。6合成試験作成・指定環境未実行、GUI/実推論/独立レビュー未実施。既存ライブの手動ピント成功は本人報告、精度未評価。禁止事項維持。

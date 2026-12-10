@@ -10,6 +10,18 @@ def read_value(backend, prop):
         return None
 
 
+def autofocus_label(value):
+    return "ON" if value == 1 else "OFF" if value == 0 else "UNKNOWN"
+
+
+def switch_label(result):
+    if "blocked" in result:
+        return "UNKNOWN - use A or M"
+    if result["set_returned_true"] and result["readback_matches"]:
+        return "OK (driver readback)"
+    return "FAILED / NOT VERIFIED"
+
+
 class FocusControl:
     def __init__(self, backend, autofocus_prop, focus_prop):
         self.backend = backend
@@ -36,6 +48,12 @@ class FocusControl:
         if type(enabled) is not bool:
             raise ValueError("boolean required")
         return self._set(self.af_prop, int(enabled))
+
+    def toggle(self):
+        current = read_value(self.backend, self.af_prop)
+        if current not in (0, 1):
+            return {"blocked": "autofocus state unknown"}
+        return self.autofocus(current == 0)
 
     def adjust(self, delta):
         if type(delta) is not int or delta not in (-10,-1,1,10):

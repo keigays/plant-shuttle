@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 import uuid
 from .camera import CameraSource,opencv_backend
-from .focus_control import FocusControl
+from .focus_control import FocusControl,autofocus_label,switch_label
 from .evaluation import digest,read_image
 from .evaluate_saved import KNOWN_SHA
 from .recognition_diagnostics import SIZES,draw,run_method,overlapping,save_raw
@@ -80,6 +80,13 @@ def main():
     size=1280
     control=None
     events=[]
+    last_switch="Not switched yet"
+    click_pending=False
+    button=(1290,171,1659,221)
+    def on_mouse(event,x,y,flags,param):
+        nonlocal click_pending
+        if event==cv2.EVENT_LBUTTONUP and button[0]<=x<=button[2] and button[1]<=y<=button[3]:
+            click_pending=True
     def backend_factory():
         nonlocal control
         backend=opencv_backend(a.camera_index,cv2.CAP_DSHOW,(1280,720))
@@ -95,6 +102,7 @@ def main():
         source.open(backend_factory,approved=a.camera_preview_authorized)
         record("initial",control.snapshot())
         cv2.namedWindow(window,cv2.WINDOW_NORMAL)
+        cv2.setMouseCallback(window,on_mouse)
         while True:
             start=time.monotonic()
             focus_before=control.snapshot()
@@ -105,18 +113,30 @@ def main():
             if elapsed>=30: raise TimeoutError("late diagnostic result")
             canvas=draw(frame,hits,title=f"imgsz {size} conf {a.confidence} FPS {1/elapsed:.1f}")
             w=frame.stamp.resolution[0]
-            lines=[f"AF: {focus_after['autofocus_reported']} Focus: {focus_after['focus_reported']}",
+            af=autofocus_label(focus_after["autofocus_reported"])
+            color=(45,110,35) if af=="ON" else (65,65,65) if af=="OFF" else (25,95,150)
+            cv2.rectangle(canvas,button[:2],button[2:],color,-1)
+            cv2.putText(canvas,f"Autofocus: {af}  [click / T]",(w+20,202),
+                        cv2.FONT_HERSHEY_SIMPLEX,.65,(255,255,255),2,cv2.LINE_AA)
+            lines=[f"Last: {last_switch}",f"Focus: {focus_after['focus_reported']}",
                    "A: AF on  M: AF off", "[ / ]: focus -1 / +1", "- / +: focus -10 / +10",
                    "F: save focus settings", "Readback is not optical verification"]
             for i,line in enumerate(lines):
-                cv2.putText(canvas,line,(w+10,175+i*23),cv2.FONT_HERSHEY_SIMPLEX,.48,(230,230,230),1,cv2.LINE_AA)
+                cv2.putText(canvas,line,(w+10,249+i*23),cv2.FONT_HERSHEY_SIMPLEX,.48,(230,230,230),1,cv2.LINE_AA)
             cv2.imshow(window,canvas)
             key=cv2.waitKey(1)&255
             if key in (27,ord("q"),ord("Q")) or cv2.getWindowProperty(window,cv2.WND_PROP_VISIBLE)<1: break
             if key in (ord("1"),ord("2"),ord("3")): size=SIZES[key-ord("1")]
-            if key in (ord("a"),ord("A"),ord("m"),ord("M")):
+            if click_pending or key in (ord("t"),ord("T")):
+                click_pending=False
+                result=control.toggle()
+                last_switch=switch_label(result)
+                record("autofocus_toggle",result)
+            elif key in (ord("a"),ord("A"),ord("m"),ord("M")):
                 enabled=key in (ord("a"),ord("A"))
-                record("autofocus",control.autofocus(enabled))
+                result=control.autofocus(enabled)
+                last_switch=switch_label(result)
+                record("autofocus",result)
             steps={ord("["):-1,ord("]"):1,ord("-"):-10,ord("+"):10,ord("="):10}
             if key in steps:
                 record("focus",control.adjust(steps[key]))

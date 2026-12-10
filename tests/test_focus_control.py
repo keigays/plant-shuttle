@@ -1,5 +1,5 @@
 import unittest
-from vision.focus_control import FocusControl
+from vision.focus_control import FocusControl, autofocus_label, switch_label
 
 class Fake:
     def __init__(self):
@@ -41,3 +41,20 @@ class FocusTests(unittest.TestCase):
         self.c.autofocus(False)
         self.fake.values[2]=2
         self.assertEqual(self.c.adjust(-10)["after"],0)
+
+    def test_toggle_both_directions(self):
+        self.assertEqual(self.c.toggle()["after"],0)
+        self.assertEqual(self.c.toggle()["after"],1)
+    def test_toggle_unknown(self):
+        self.fake.values[1]=-1
+        self.assertIn("blocked",self.c.toggle())
+        self.assertEqual(self.fake.values[1],-1)
+    def test_toggle_failure_not_reported_as_success(self):
+        self.fake.apply=False
+        self.assertEqual(switch_label(self.c.toggle()),"FAILED / NOT VERIFIED")
+        self.assertEqual(autofocus_label(self.c.snapshot()["autofocus_reported"]),"ON")
+    def test_labels(self):
+        self.assertEqual(autofocus_label(0),"OFF")
+        self.assertEqual(autofocus_label(1),"ON")
+        self.assertEqual(autofocus_label(None),"UNKNOWN")
+        self.assertEqual(switch_label(self.c.toggle()),"OK (driver readback)")

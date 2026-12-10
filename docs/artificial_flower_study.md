@@ -14,3 +14,7 @@ tests/test_dataset_capture_plan.py を指定環境で実行予定。未実行。
 ## 2026-12-10 距離実験承認
 現物準備6/6、中心直径6mm、横幅22mm（花一輪か未確認）、鉢底〜最高花高さ未測定。斜め上仮設済み。200/300/400/500/600mm、各3枚、1280x720、full1280/conf0.25、原画像/描画/設定保存、検証専用USBカメラ起動を承認。アーム/AGV等禁止維持。カメラ前面から同一基準花まで測定、光軸方向に近い移動・角度/照明/向き固定。±20mmは実験用暫定許容、実測値を保存。22mmの意味と角度は未確認。高さは今回必須でない。
 新規 vision.distance_study は明示カメラindex/承認flag/既知重みSHA、指定環境、clean HEAD、既存ローカル出力root、新規フォルダを要求。人が距離を入力し各フレームを明示撮影、カメラ終了後に保存画像のみ推論。原画像とメタデータを逐次保存、終了後overlay/report/summary。中断/例外時は既存証拠を保全、summary未生成の場合あり。独立注釈は既存annotate_pistils/evaluate_qualityを利用。検出数は精度でない。4件新規無接続テスト未実行、実機起動未実施、独立レビューなし。実行前に指定環境で新規2スイート確認、カメラindexと重みパスを現地確認。動画抽出等は後続。
+
+## PR33 指定環境試験・現物確認（2026-12-10）
+ユーザー提供ログ HEAD a1737beb6a7579a267a366ebd25b8c3e3604c9dc、Windows Anaconda plant-shuttle Python3.14.10、test_dataset_capture_plan.py 6/6 0.001s ExitCode0、test_distance_study.py 4/4 0.012s ExitCode0。段階別累計466件（同時回帰ではない）。花一輪22mm、中心6mm、カメラindex1、斜め上角度不明。本人Get-FileHashでルートbest.ptとruns/flower/train_300/weights/best.ptが既知SHA256 5113104a49785a922c1de0fda0158b5c5ad190363dde647ad2ca258490a35499 に一致。根拠は本人報告。撮影・推論未実施。PR33未マージ。
+追加変更：撮影前プレビュー、Sで静止・再度Sで確定、Rで撮り直し、Q/Escで中止。確定した元フレームを保存、描画はコピーのみ。追加3合成試験作成、変更後distance_study計7件未実行。GUI実測なし、独立レビューなし。旧6件はコード変更なし。検証カメラ起動承認済み、アーム/AGV・再学習・校正変更・環境変更・未承認マージは禁止。

@@ -312,3 +312,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## PR30 印刷写真・独立正解注釈による評価（2026-12-05）
 ユーザー提供evaluate_qualityログ、原画像SHA256 3d72ffe9b4ac79b9f619a35e301f7af334849448302db12d2540955c7534d991、1280x720、full1280/conf0.25、抑制IoU0.5/中心比0.25、正解照合IoU0.5、accuracy:annotation_relative_only。正解数15。抑制前TP5 FP4 FN10、precision0.5555555555555556、recall0.3333333333333333、F1=0.4166666667。後TP5 FP2 FN10、precision0.7142857142857143、recall同値、F1=0.4545454545。両方中心平均1.5451599504305853px、RMSE1.6154359571787px、最大2.2900257272881097px。対応正解index 7,8,13,10,6、未対応0,1,2,3,4,5,9,11,12,14。元index13→8、16→11抑制、今回2件とも評価上FP。afterのprediction_indexは残存配列内indexで元indexとは異なる。正解注釈そのものは未取得・目視未確認、未対応理由未確定。単一印刷写真に限る結果、実物造花・物理中心mm・受粉性能・一般化未評価。400mmは仮値。画像・注釈は公開しない。印刷写真の比較は一区切りの候補、通常1280/conf0.25暫定設定と重複対策は診断用途に維持。実物で独立注釈付き評価が必要。PR30マージ未承認、ArUco/XYZ実測は別途許可・現物情報確認、安全ゲート維持。
+
+## PR33 指定環境試験・現物確認（2026-12-10）
+ユーザー提供ログ HEAD a1737beb6a7579a267a366ebd25b8c3e3604c9dc、Windows Anaconda plant-shuttle Python3.14.10、test_dataset_capture_plan.py 6/6 0.001s ExitCode0、test_distance_study.py 4/4 0.012s ExitCode0。段階別累計466件（同時回帰ではない）。花一輪22mm、中心6mm、カメラindex1、斜め上角度不明。本人Get-FileHashでルートbest.ptとruns/flower/train_300/weights/best.ptが既知SHA256 5113104a49785a922c1de0fda0158b5c5ad190363dde647ad2ca258490a35499 に一致。根拠は本人報告。撮影・推論未実施。PR33未マージ。
+追加変更：撮影前プレビュー、Sで静止・再度Sで確定、Rで撮り直し、Q/Escで中止。確定した元フレームを保存、描画はコピーのみ。追加3合成試験作成、変更後distance_study計7件未実行。GUI実測なし、独立レビューなし。旧6件はコード変更なし。検証カメラ起動承認済み、アーム/AGV・再学習・校正変更・環境変更・未承認マージは禁止。

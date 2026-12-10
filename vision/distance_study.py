@@ -35,15 +35,20 @@ def write_json(path, data):
         json.dump(data, f, indent=2, allow_nan=False)
 
 
-def capture_session(source, out, measure, ready, *, clock=time.monotonic):
+def capture_session(source, out, measure, ready, *, clock=time.monotonic, preview=None):
     """Only called after explicit camera opening; measure and ready are injectable."""
     for d in DISTANCES:
         actual = measured_distance(measure(d), d)
         for i in range(1, REPEATS+1):
             if ready(d, i) is not True:
                 return False
-            frame = source.capture(environment_revision="distance-study-unverified",
-                                   deadline=clock()+30)
+            if preview is None:
+                frame = source.capture(environment_revision="distance-study-unverified",
+                                       deadline=clock()+30)
+            else:
+                frame = preview(source, d, i)
+                if frame is None:
+                    return False
             raw = out / f"d{d}_{i}.png"
             save_raw(raw, frame)
             write_json(out / f"d{d}_{i}.json",
@@ -52,6 +57,49 @@ def capture_session(source, out, measure, ready, *, clock=time.monotonic):
                         "resolution": frame.stamp.resolution,
                         "frame_id": frame.stamp.frame_id})
     return True
+
+
+def preview_action(key):
+    if key in (27, ord("q"), ord("Q")):
+        return "quit"
+    if key in (ord("s"), ord("S")):
+        return "save"
+    return "continue"
+
+
+def preview_frame(source, distance, repeat):
+    """Save only the exact displayed raw frame, after explicit confirmation."""
+    import cv2
+    window = "Distance study - camera only"
+    cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    try:
+        candidate = None
+        while True:
+            if candidate is None:
+                frame = source.capture(environment_revision="distance-study-unverified",
+                                       deadline=time.monotonic()+30)
+            else:
+                frame = candidate
+            canvas = frame.image().copy()
+            message = (f"{distance} mm | {repeat}/3 | S: confirm  R: retake  Q: quit"
+                       if candidate is not None else
+                       f"{distance} mm | {repeat}/3 | S: freeze  Q: quit")
+            cv2.rectangle(canvas, (0,0), (min(canvas.shape[1]-1, 850),35), (0,0,0), -1)
+            cv2.putText(canvas, message, (8,24), cv2.FONT_HERSHEY_SIMPLEX,
+                        .65, (255,255,255), 2, cv2.LINE_AA)
+            cv2.imshow(window, canvas)
+            key = cv2.waitKey(15) & 255
+            action = preview_action(key)
+            if action == "quit" or cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) < 1:
+                return None
+            if action == "save":
+                if candidate is not None:
+                    return candidate
+                candidate = frame
+            elif key in (ord("r"), ord("R")):
+                candidate = None
+    finally:
+        cv2.destroyAllWindows()
 
 
 def evaluate_session(out, model, device):
@@ -131,11 +179,11 @@ def main():
     def measure(d):
         return input(f"Set reference flower to {d} mm along view direction; enter measured mm: ")
     def ready(d,i):
-        return input(f"{d} mm frame {i}/3: Enter=capture, q=quit: ").strip() == ""
+        return input(f"{d} mm frame {i}/3: Enter=open preview, q=quit: ").strip() == ""
     try:
         source.open(lambda: opencv_backend(a.camera_index, cv2.CAP_DSHOW, (1280,720)),
                     approved=a.camera_preview_authorized)
-        complete = capture_session(source, out, measure, ready)
+        complete = capture_session(source, out, measure, ready, preview=preview_frame)
     finally:
         source.close()
     rows = evaluate_session(out, model, a.device)
@@ -145,7 +193,7 @@ def main():
         "opencv":cv2.__version__, "torch":torch.__version__},
         "conditions":{"model_sha256":KNOWN_SHA,"camera_index":a.camera_index,
         "resolution":[1280,720],"size":1280,"confidence":.25,
-        "center_diameter_mm":6,"angle":"user setup; not measured"},
+        "center_diameter_mm":6,"flower_diameter_mm":22,"angle":"oblique above; not measured"},
         "metrics":{"frames":len(rows),"accuracy":"not_evaluated"},
         "evidence":rows,"limitations":["counts are not accuracy","reference flower distance only",
         "camera identity and angle not independently verified","no physical acceptance"]})

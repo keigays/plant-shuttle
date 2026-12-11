@@ -234,7 +234,7 @@ def main():
         report=save_result(a.out,selector,a.square,a.camera_id,a.baseline,metadata,a.remove_outliers)
         print('Candidate only:',report['rms_px'],report['fov_deg'])
         return
-    source=cap=writer=None; i=0
+    source=cap=writer=None; live_backend=None; i=0
     try:
         if a.video is not None:
             if not a.video.is_file(): p.error('Video file not found')
@@ -245,11 +245,14 @@ def main():
             from .camera import CameraSource,opencv_backend
             source=CameraSource(camera_id=a.camera_id,resolution=(a.width,a.height),source_epoch=uuid.uuid4().hex)
             def factory():
+                nonlocal live_backend
                 backend=opencv_backend(a.camera,cv2.CAP_DSHOW,(a.width,a.height))
                 try:
                     metadata['focus_start']=focus_settings(backend,a.focus_mode,a.focus)
                     metadata['camera_index']=a.camera
+                    metadata['focus_readback_changed']=False
                     print('Focus settings (physical lock unverified):',metadata['focus_start'])
+                    live_backend=backend
                     return backend
                 except Exception:
                     backend.release(); raise
@@ -272,6 +275,12 @@ def main():
                     metadata['recording']={'name':a.record.name,'fps_nominal':15,'timing':'not_sensor_timestamps','codec':'MJPG'}
                 writer.write(frame)
                 metadata['recording']['frames_written_attempted']=i
+            if live_backend is not None and i%a.stride==0:
+                readings=focus_settings(live_backend,'external',None)
+                start=metadata['focus_start']
+                if (readings['af_read'],readings['focus_read'])!=(start['af_read'],start['focus_read']):
+                    metadata['focus_readback_changed']=True
+                    if a.focus_mode=='manual': raise RuntimeError('Focus readback changed during capture')
             if i%a.stride==0:
                 status=selector.add(frame,i)
                 print(f'Frame {i}: {status}; {len(selector.samples)}/{a.limit}; regions {selector.coverage()}')

@@ -282,6 +282,7 @@ def main():
                 for n in range(9):
                     x,y=(n%3)*w//3,(n//3)*h//3
                     cv2.rectangle(preview,(x,y),((n%3+1)*w//3-1,(n//3+1)*h//3-1),(0,0,255) if n in missing else (0,255,0),1)
+                cv2.putText(preview,f"Tilt bins: {len({x['tilt'] for x in selector.samples})}/2  Scale bins: {len({x['scale'] for x in selector.samples})}/3",(10,58),cv2.FONT_HERSHEY_SIMPLEX,.6,(0,255,0),2)
                 cv2.imshow('Calibration - Q: finish, Esc: cancel',preview)
                 key=cv2.waitKey(1)&255
                 if key==27: return

@@ -25,3 +25,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-10 動画内部校正候補ツール
 ユーザー承認：動画/ライブ自動選別、既存カメラ再利用、校正候補・評価・レポート、無接続試験、文書、専用ブランチ・commit/push/PR、USBカメラ単体検証。feature/video-calibration に vision/video_calibration.py、tests/test_video_calibration.py、docs/video_calibration.md を追加。5試験は指定環境未実行。実カメラ未実測。暫定選別閾値、角度距離の独立判定・外れ値除去・ライブ元動画保存なし。既存校正上書き/有効化、アーム/AGV操作、再学習、mainマージなし。次：指定環境で対象5試験、成功後USB単体で撮影しreport.jsonを確認。詳細・実行手順は docs/video_calibration.md。独立レビュー未実施。
+
+
+## 2026-12-11 PR34 最新
+実測・品質改善の詳細は docs/video_calibration.md と docs/test_results.md。初版5/5、修正版10/10実測済み。calib_04/05/06 RMS 0.9223695/0.6911181/0.6693863。品質選別・入替・時間分離評価・K安定性・AF読値監視を追加。最新16試験未実行、保存AVIでcalib_07実測待ち。物理固定/XYZ未確認、既存校正変更・アーム/AGV・再学習・マージ禁止。

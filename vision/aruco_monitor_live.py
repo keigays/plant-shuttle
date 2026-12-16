@@ -6,6 +6,9 @@ from pathlib import Path
 import time
 import numpy as np
 from .aruco_monitor import analyze, render
+from .aruco_monitor_view import select_base, rebase, draw_topdown, write_csv
+from .calibration import load_legacy_intrinsics
+from .markers import PoseLimits
 
 
 def fourcc_text(value):
@@ -125,6 +128,16 @@ def main():
     p.add_argument("--fourcc")
     p.add_argument("--font",type=Path,required=True)
     p.add_argument("--output",type=Path,default=Path("my_test_images/aruco_monitor"))
+    p.add_argument("--geometry",type=Path)
+    p.add_argument("--calibration",type=Path)
+    p.add_argument("--camera-id")
+    p.add_argument("--calibration-id")
+    p.add_argument("--max-rms",type=float)
+    p.add_argument("--max-corner-error",type=float)
+    p.add_argument("--min-solution-gap",type=float)
+    p.add_argument("--calibration-focus",type=float)
+    p.add_argument("--calibration-af-raw",type=float)
+    p.add_argument("--base")
     p.add_argument("--focus",type=float)
     p.add_argument("--focus-step",type=float,default=5)
     args=p.parse_args()
@@ -135,6 +148,23 @@ def main():
         p.error("invalid focus")
     if not math.isfinite(args.focus_step) or args.focus_step<=0:
         p.error("invalid focus step")
+    metric=any(v is not None for v in (args.geometry,args.calibration))
+    geometry=calibration=limits=None
+    if metric:
+        if not all(v is not None for v in (args.geometry,args.calibration,args.camera_id,
+                args.calibration_id,args.max_rms,args.max_corner_error,args.min_solution_gap)):
+            p.error("metric mode requires geometry, calibration, identity and explicit limits")
+        if live and (args.focus is None or args.calibration_focus is None or
+                args.calibration_af_raw is None or args.focus!=args.calibration_focus):
+            p.error("live metric mode requires declared matching fixed focus and AF raw value")
+        raw=json.loads(args.geometry.read_text(encoding="utf-8"))
+        geometry={name:{int(i):c for i,c in board.items()} for name,board in raw.items()}
+        calibration=load_legacy_intrinsics(args.calibration,camera_id=args.camera_id,
+            calibration_id=args.calibration_id,expected_resolution=(args.width,args.height),
+            max_rms_px=args.max_rms)
+        limits=PoseLimits(2,args.max_corner_error,args.min_solution_gap)
+    base=args.base
+    advance=False
     font=ImageFont.truetype(str(args.font),18)
     backend=cv2.CAP_DSHOW if args.backend=="dshow" else cv2.CAP_MSMF
     factory=(lambda:cv2.VideoCapture(args.camera,backend)) if live else (
@@ -153,24 +183,40 @@ def main():
             if frame is None:
                 break
             now=time.perf_counter()
-            report=analyze(frame)
+            meta=source.metadata(frame)
+            allowed=metric and meta["actual_resolution"]==[args.width,args.height]
+            if live and metric:
+                allowed=allowed and bool(focus_result and focus_result["auto_set_ok"] and
+                    focus_result["focus_set_ok"] and meta["focus_raw"]==args.calibration_focus and
+                    meta["autofocus_raw"]==args.calibration_af_raw)
+            report=analyze(frame,calibration=calibration if allowed else None,
+                           geometry=geometry,limits=limits)
+            if advance:
+                base=select_base(report,base,advance=True)
+                advance=False
+            elif base is None:
+                base=select_base(report)
+            rebase(report,base)
+            report["metric_enabled"]=bool(allowed)
             seq+=1
-            report.update(source.metadata(frame))
+            report.update(meta)
             report["frame_number"]=seq
             report["observed_loop_fps"]=None if last is None or now<=last else 1/(now-last)
             report["focus_request_result"]=focus_result
             last=now
             preview=render(frame,report,args.font)
             from PIL import Image
-            panel=Image.new("RGB",(preview.width,preview.height+80),"#20262c")
+            top=draw_topdown(report,font)
+            panel=Image.new("RGB",(preview.width+top.width,max(preview.height,top.height)+80),"#20262c")
             panel.paste(preview,(0,0))
+            panel.paste(top,(preview.width,0))
             d=ImageDraw.Draw(panel)
             fps=report["observed_loop_fps"]
-            d.text((10,preview.height+4),f"実解像度 {report['actual_resolution']} / "
+            d.text((10,panel.height-76),f"実解像度 {report['actual_resolution']} / "
                    f"形式 {report['fourcc']} / 処理FPS {fps or 0:.1f}",font=font,fill="white")
-            d.text((10,preview.height+28),f"AF読取値 {report['autofocus_raw']} / "
+            d.text((10,panel.height-52),f"AF読取値 {report['autofocus_raw']} / "
                    f"焦点読取値 {report['focus_raw']}",font=font,fill="white")
-            d.text((10,preview.height+52),"S:保存  Q:終了  A:AF要求  M:手動要求  [ ]:焦点調整",
+            d.text((10,panel.height-28),"B:基準切替  S:保存  Q:終了  A:AF要求  M:手動要求  [ ]:焦点調整",
                    font=font,fill="white")
             display=cv2.cvtColor(np.asarray(panel),cv2.COLOR_RGB2BGR)
             scale=min(1.,1400/display.shape[1],900/display.shape[0])
@@ -179,7 +225,11 @@ def main():
             if key in (27,ord("q")):
                 break
             if key==ord("s"):
-                save_snapshot(args.output/str(time.time_ns()),frame,panel,report)
+                folder=args.output/str(time.time_ns())
+                save_snapshot(folder,frame,panel,report)
+                write_csv(folder/"measurements.csv",report)
+            if key==ord("b"):
+                advance=True
             if live and key==ord("a"):
                 focus_result=source.focus(auto=True)
             if live and key in (ord("m"),ord("["),ord("]")) and focus is not None:

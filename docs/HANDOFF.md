@@ -71,3 +71,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-16 独立レビュー指摘No.1〜14の対応（Claude Code実装・PR37更新）
 ユーザー一括承認の範囲で実装（詳細 docs/aruco_monitor_implementation.md 末尾、手順 docs/aruco_real_device_test_procedure.md）。主な追加：校正条件記録と毎フレーム照合（ライブ実寸計測は --conditions-record 必須）、4K校正計算ツール vision/aruco_calibration_record.py（入力はS保存のみ、カメラ起動なし、新規出力のみ）、JSON/CSVの記録拡充、原子的保存、補正方式の選択と比較、AGV昇降状態ごとの配置、GUI選択の改善。既存 camera_params.npz・calibration/ スクリプトは不変。試験79/79 OK（AI実行、test_results.md）。実装者がレビュー担当と同じため独立レビューなし。次の人の作業：合成GUIの再操作確認（R、保存、表示）、手順書の段階A以降の許可判断、許容差の決定、先生の設計書との照合。USBカメラ起動・4K校正実施・AGV/アーム操作・再学習・マージは未承認。
+
+
+## 2026-12-16 先生の段階的構築手順書との対応整理（文書のみ）
+ユーザー指示で手順書（2026-12-16版、ローカルPDF）を基準資料とした。新規 docs/staged_construction_alignment.md（C0〜I3と既存実装の対応、ArUcoツールのC2利用可否、無接続試験と実測試験の区別、C0取り決めの決定・未決定・相違、M1優先計画）、docs/step_record_template.md（付録2形式、C0〜P4の試験項目入り）。aruco_real_device_test_procedure.md にC1・C2の合格基準を反映。主な相違：AGVマーカー2個（設計書）と3個（ツール）、設計書PDFに手順書が参照する7.5③・7.6・8.6がない、記号Bの衝突、AGV指令・通信・ファイル形式、昇降の有無、本番解像度。既存 camera_params.npz はRMS 0.596pxでC1基準0.5pxを満たさない。コード・校正データ不変、試験の実行なし、未コミット。次：D1〜D10の回答、C0の不足関数とC1/C2集計道具の実装承認、カメラ起動の許可。

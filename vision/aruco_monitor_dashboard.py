@@ -41,7 +41,7 @@ def grid_step(mm_per_pixel):
     return next(v*decade for v in (1,2,5,10) if v*decade>=n)
 
 
-def camera_preview(image,report,font,detail=False):
+def camera_preview(image,report,font,detail=False,hit_regions=None):
     import cv2
     from PIL import Image,ImageDraw
     h,w=image.shape[:2]
@@ -52,7 +52,7 @@ def camera_preview(image,report,font,detail=False):
     sx,sy=canvas.width/w,canvas.height/h
     occupied=[]
     for name,row in report["groups"].items():
-        color="#ff5555" if row["status"]=="ID重複" else "#55e5a0"
+        color=("#ff5555" if row["status"]=="ID重複" else "#5599ff" if name==report.get("base") else "#ffdd55" if name==report.get("selected_target") else "#55e5a0")
         for marker in row["markers"]:
             pts=[(x*sx,y*sy) for x,y in marker["corners_uv_px"]]
             d.line(pts+[pts[0]],fill=color,width=2)
@@ -73,6 +73,8 @@ def camera_preview(image,report,font,detail=False):
                 if any(x<q[2] and x+tw>q[0] and y<q[3] and y+th>q[1] for q in occupied):
                     continue
                 occupied.append(rect)
+                if hit_regions is not None and row["status"]!="ID重複":
+                    hit_regions.append((name,rect))
                 d.line((cx,cy,x+tw/2,y+th/2),fill=color,width=1)
                 d.rectangle(rect,fill="#20262c")
                 d.text((x+4,y+2-bb[1]),label,font=font,fill=color)
@@ -134,14 +136,14 @@ def topdown(report,geometry,font,size=(500,350)):
     return im
 
 
-def compose(image,report,font_path,*,geometry=None,detail=False):
+def compose(image,report,font_path,*,geometry=None,detail=False,hit_regions=None):
     """Return panel and exact camera preview size for click mapping."""
     from PIL import Image,ImageDraw,ImageFont
     font=ImageFont.truetype(str(font_path),18)
-    camera=camera_preview(image,report,font,detail)
+    camera=camera_preview(image,report,font,detail,hit_regions)
     top=topdown(report,geometry,font,(500,350))
     target=report.get("selected_target")
-    if target is None and len(report["relative"])==1:
+    if "selected_target" not in report and len(report["relative"])==1:
         target=next(iter(report["relative"]))
     m=report["relative"].get(target)
     rows=sorted(report["groups"].items())
@@ -158,7 +160,7 @@ def compose(image,report,font_path,*,geometry=None,detail=False):
         d.text((x,y),s,font=font,fill=color);y+=25
     line("相対位置計測 / 診断専用")
     line("基準: "+display_name(report.get("base")))
-    line("対象: "+display_name(target) if target is not None else "対象: 選択してください")
+    line("対象: "+display_name(target) if target is not None else "対象: 未選択（全セット表示）")
     if m:
         for key,v in zip(("x","y","z"),m["xyz_mm"]):
             line(f"{key.upper()}  {v:+.2f} mm",COLORS[key])

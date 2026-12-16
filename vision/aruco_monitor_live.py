@@ -1,0 +1,197 @@
+"""Observation-only viewer. Opening a camera requires separate human approval."""
+import argparse
+import json
+import math
+from pathlib import Path
+import time
+import numpy as np
+from .aruco_monitor import analyze, render
+
+
+def fourcc_text(value):
+    if not math.isfinite(value) or not 0 < value <= 0xffffffff:
+        return None
+    chars = ''.join(chr((int(value) >> (8*i)) & 255) for i in range(4))
+    return chars if all(32 <= ord(c) < 127 for c in chars) else None
+
+
+class DiagnosticCapture:
+    """Injected backend for offline tests; never opens a device on import."""
+    def __init__(self, factory, *, live, approved=False, width=3840,
+                 height=2160, fourcc=None):
+        import cv2
+        if live and approved is not True:
+            raise PermissionError("Separate live-camera approval required")
+        if any(type(v) is not int or v <= 0 for v in (width,height)):
+            raise ValueError("invalid resolution")
+        if fourcc is not None and (len(fourcc)!=4 or not fourcc.isascii()):
+            raise ValueError("invalid FOURCC")
+        self.live=live
+        self.requested=[width,height] if live else None
+        self.cap=factory()
+        try:
+            if not self.cap.isOpened():
+                raise RuntimeError("capture open failed")
+            self.requests={}
+            if live:
+                if fourcc is not None:
+                    self.requests["fourcc"]=bool(self.cap.set(cv2.CAP_PROP_FOURCC,
+                        cv2.VideoWriter_fourcc(*fourcc)))
+                self.requests["width"]=bool(self.cap.set(cv2.CAP_PROP_FRAME_WIDTH,width))
+                self.requests["height"]=bool(self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT,height))
+        except Exception:
+            self.close()
+            raise
+
+    def read(self):
+        try:
+            ok, frame=self.cap.read()
+            if not ok:
+                if self.live:
+                    raise RuntimeError("camera read failed")
+                return None
+            if (not isinstance(frame,np.ndarray) or frame.dtype!=np.uint8 or
+                    frame.ndim!=3 or frame.shape[2]!=3 or min(frame.shape[:2])==0):
+                raise ValueError("invalid BGR frame")
+            return frame
+        except Exception:
+            self.close()
+            raise
+
+    def focus(self, *, auto, value=None):
+        import cv2
+        if not self.live:
+            raise ValueError("focus is live-only")
+        if type(auto) is not bool or (not auto and
+            (value is None or not math.isfinite(value) or value<0)):
+            raise ValueError("explicit manual focus required")
+        # DirectShow values differ by backend. Expose raw readback, never infer
+        # actual optical focus or claim that autofocus is disabled.
+        af_ok=bool(self.cap.set(cv2.CAP_PROP_AUTOFOCUS,1 if auto else 0))
+        focus_ok=None
+        if not auto and af_ok:
+            focus_ok=bool(self.cap.set(cv2.CAP_PROP_FOCUS,float(value)))
+        return {"auto_requested":auto,"auto_set_ok":af_ok,
+                "focus_set_ok":focus_ok,"auto_raw":self.cap.get(cv2.CAP_PROP_AUTOFOCUS),
+                "focus_raw":self.cap.get(cv2.CAP_PROP_FOCUS)}
+
+    def metadata(self,frame):
+        import cv2
+        def number(prop):
+            v=float(self.cap.get(prop))
+            return v if math.isfinite(v) else None
+        v=number(cv2.CAP_PROP_FOURCC)
+        return {"requested_resolution":self.requested,
+                "actual_resolution":[frame.shape[1],frame.shape[0]],
+                "property_set_results":self.requests,
+                "reported_fps":number(cv2.CAP_PROP_FPS),
+                "fourcc":fourcc_text(v) if v is not None else None,
+                "autofocus_raw":number(cv2.CAP_PROP_AUTOFOCUS) if self.live else None,
+                "focus_raw":number(cv2.CAP_PROP_FOCUS) if self.live else None,
+                "source":"live_unverified" if self.live else "saved_video"}
+
+    def close(self):
+        cap,self.cap=self.cap,None
+        if cap is not None:
+            cap.release()
+
+
+def save_snapshot(folder,frame,preview,report):
+    """Create a new directory; never overwrite existing measurement evidence."""
+    import cv2
+    folder=Path(folder)
+    folder.mkdir(parents=True,exist_ok=False)
+    ok,data=cv2.imencode(".png",frame)
+    if not ok:
+        raise RuntimeError("image encoding failed")
+    (folder/"raw.png").write_bytes(data.tobytes())
+    preview.save(folder/"preview.png")
+    (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,
+        indent=2,allow_nan=False),encoding="utf-8")
+
+
+def main():
+    import cv2
+    from PIL import ImageDraw, ImageFont
+    p=argparse.ArgumentParser(description="ArUco映像診断・機器制御なし")
+    src=p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--video",type=Path)
+    src.add_argument("--camera",type=int)
+    p.add_argument("--live-approved",action="store_true",
+        help="別途許可済みの場合のみ使用")
+    p.add_argument("--backend",choices=["dshow","msmf"],default="dshow")
+    p.add_argument("--width",type=int,default=3840)
+    p.add_argument("--height",type=int,default=2160)
+    p.add_argument("--fourcc")
+    p.add_argument("--font",type=Path,required=True)
+    p.add_argument("--output",type=Path,default=Path("my_test_images/aruco_monitor"))
+    p.add_argument("--focus",type=float)
+    p.add_argument("--focus-step",type=float,default=5)
+    args=p.parse_args()
+    live=args.camera is not None
+    if live and (not args.live_approved or args.camera<0):
+        p.error("camera requires separate approval and --live-approved")
+    if args.focus is not None and (not math.isfinite(args.focus) or args.focus<0):
+        p.error("invalid focus")
+    if not math.isfinite(args.focus_step) or args.focus_step<=0:
+        p.error("invalid focus step")
+    font=ImageFont.truetype(str(args.font),18)
+    backend=cv2.CAP_DSHOW if args.backend=="dshow" else cv2.CAP_MSMF
+    factory=(lambda:cv2.VideoCapture(args.camera,backend)) if live else (
+        lambda:cv2.VideoCapture(str(args.video)))
+    source=DiagnosticCapture(factory,live=live,approved=args.live_approved,
+        width=args.width,height=args.height,fourcc=args.fourcc)
+    focus=args.focus
+    focus_result=None
+    seq=0
+    last=None
+    try:
+        if live and focus is not None:
+            focus_result=source.focus(auto=False,value=focus)
+        while True:
+            frame=source.read()
+            if frame is None:
+                break
+            now=time.perf_counter()
+            report=analyze(frame)
+            seq+=1
+            report.update(source.metadata(frame))
+            report["frame_number"]=seq
+            report["observed_loop_fps"]=None if last is None or now<=last else 1/(now-last)
+            report["focus_request_result"]=focus_result
+            last=now
+            preview=render(frame,report,args.font)
+            from PIL import Image
+            panel=Image.new("RGB",(preview.width,preview.height+80),"#20262c")
+            panel.paste(preview,(0,0))
+            d=ImageDraw.Draw(panel)
+            fps=report["observed_loop_fps"]
+            d.text((10,preview.height+4),f"実解像度 {report['actual_resolution']} / "
+                   f"形式 {report['fourcc']} / 処理FPS {fps or 0:.1f}",font=font,fill="white")
+            d.text((10,preview.height+28),f"AF読取値 {report['autofocus_raw']} / "
+                   f"焦点読取値 {report['focus_raw']}",font=font,fill="white")
+            d.text((10,preview.height+52),"S:保存  Q:終了  A:AF要求  M:手動要求  [ ]:焦点調整",
+                   font=font,fill="white")
+            display=cv2.cvtColor(np.asarray(panel),cv2.COLOR_RGB2BGR)
+            scale=min(1.,1400/display.shape[1],900/display.shape[0])
+            cv2.imshow("ArUco monitor",cv2.resize(display,None,fx=scale,fy=scale))
+            key=cv2.waitKey(1)&255
+            if key in (27,ord("q")):
+                break
+            if key==ord("s"):
+                save_snapshot(args.output/str(time.time_ns()),frame,panel,report)
+            if live and key==ord("a"):
+                focus_result=source.focus(auto=True)
+            if live and key in (ord("m"),ord("["),ord("]")) and focus is not None:
+                if key==ord("["):
+                    focus=max(0,focus-args.focus_step)
+                if key==ord("]"):
+                    focus+=args.focus_step
+                focus_result=source.focus(auto=False,value=focus)
+    finally:
+        source.close()
+        cv2.destroyAllWindows()
+
+
+if __name__=="__main__":
+    main()

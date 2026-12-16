@@ -54,7 +54,7 @@ def valid_poses(report):
 
 
 def draw_overlay(image, report, calibration, *, target=None, axes=True,
-                 distances=True, angles=True, axis_mm=50.):
+                 distances=True, angles=True, axis_mm=50., labels=True):
     """Draw on a copy. Axis length is a display choice, not marker size."""
     import cv2
     out=image.copy()
@@ -76,7 +76,7 @@ def draw_overlay(image, report, calibration, *, target=None, axes=True,
         ok,p,q=cv2.clipLine((0,0,out.shape[1],out.shape[0]),p,q)
         if ok:
             cv2.line(out,p,q,bgr,3,cv2.LINE_AA)
-            if label:
+            if label and labels:
                 cv2.putText(out,label,q,cv2.FONT_HERSHEY_SIMPLEX,0.65,bgr,2,cv2.LINE_AA)
     if axes:
         for name,t in poses.items():

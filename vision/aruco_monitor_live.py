@@ -7,6 +7,7 @@ import time
 import numpy as np
 from .aruco_monitor import analyze, render
 from .aruco_monitor_view import select_base, rebase, draw_topdown, write_csv
+from .aruco_monitor_overlay import draw_overlay, pick_group, display_to_image
 from .calibration import load_legacy_intrinsics
 from .markers import PoseLimits
 
@@ -165,6 +166,20 @@ def main():
         limits=PoseLimits(2,args.max_corner_error,args.min_solution_gap)
     base=args.base
     advance=False
+    target=None
+    axes=distances=angles=True
+    mouse={"hit":None,"context":None}
+    def on_mouse(event,x,y,flags,param):
+        if event not in (cv2.EVENT_LBUTTONDOWN,cv2.EVENT_RBUTTONDOWN):
+            return
+        ctx=mouse["context"]
+        if ctx is None:
+            return
+        old_report,display_size,panel_size,preview_size,image_size=ctx
+        uv=display_to_image(x,y,display_size,panel_size,preview_size,image_size)
+        hit=pick_group(old_report,uv) if uv is not None else None
+        if hit is not None:
+            mouse["hit"]=(event,hit)
     font=ImageFont.truetype(str(args.font),18)
     backend=cv2.CAP_DSHOW if args.backend=="dshow" else cv2.CAP_MSMF
     factory=(lambda:cv2.VideoCapture(args.camera,backend)) if live else (
@@ -178,6 +193,8 @@ def main():
     try:
         if live and focus is not None:
             focus_result=source.focus(auto=False,value=focus)
+        cv2.namedWindow("ArUco monitor",cv2.WINDOW_AUTOSIZE)
+        cv2.setMouseCallback("ArUco monitor",on_mouse)
         while True:
             frame=source.read()
             if frame is None:
@@ -196,7 +213,17 @@ def main():
                 advance=False
             elif base is None:
                 base=select_base(report)
+            if mouse["hit"] is not None:
+                event,hit=mouse["hit"]
+                mouse["hit"]=None
+                if event==cv2.EVENT_RBUTTONDOWN:
+                    base=hit
+                else:
+                    target=hit
             rebase(report,base)
+            report["selected_target"]=target
+            report["selected_measurement"]=report["relative"].get(target)
+            report["overlay_flags"]={"axes":axes,"distances":distances,"angles":angles}
             report["metric_enabled"]=bool(allowed)
             seq+=1
             report.update(meta)
@@ -204,23 +231,39 @@ def main():
             report["observed_loop_fps"]=None if last is None or now<=last else 1/(now-last)
             report["focus_request_result"]=focus_result
             last=now
-            preview=render(frame,report,args.font)
+            marked=draw_overlay(frame,report,calibration if allowed else None,
+                target=target,axes=axes,distances=distances,angles=angles)
+            preview=render(marked,report,args.font)
             from PIL import Image
             top=draw_topdown(report,font)
-            panel=Image.new("RGB",(preview.width+top.width,max(preview.height,top.height)+80),"#20262c")
+            panel=Image.new("RGB",(preview.width+top.width,max(preview.height,top.height)+130),"#20262c")
             panel.paste(preview,(0,0))
             panel.paste(top,(preview.width,0))
             d=ImageDraw.Draw(panel)
             fps=report["observed_loop_fps"]
-            d.text((10,panel.height-76),f"実解像度 {report['actual_resolution']} / "
+            d.text((10,panel.height-126),f"実解像度 {report['actual_resolution']} / "
                    f"形式 {report['fourcc']} / 処理FPS {fps or 0:.1f}",font=font,fill="white")
-            d.text((10,panel.height-52),f"AF読取値 {report['autofocus_raw']} / "
+            d.text((10,panel.height-102),f"AF読取値 {report['autofocus_raw']} / "
                    f"焦点読取値 {report['focus_raw']}",font=font,fill="white")
-            d.text((10,panel.height-28),"B:基準切替  S:保存  Q:終了  A:AF要求  M:手動要求  [ ]:焦点調整",
+            d.text((10,panel.height-78),"B:基準切替  S:保存  Q:終了  A:AF要求  M:手動要求  [ ]:焦点調整",
                    font=font,fill="white")
+            d.text((10,panel.height-52),
+                "左クリック:対象  右クリック:基準  X:軸  D:距離  G:角度  C:対象解除",
+                font=font,fill="white")
+            selected=report["selected_measurement"]
+            label=f"対象: {target or '全セット'}"
+            if target is not None:
+                label+=(" / 計測不可" if selected is None else
+                        f" / 3D距離 {selected['distance_mm']:.1f} mm")
+            d.text((10,panel.height-26),label,font=font,fill="white")
             display=cv2.cvtColor(np.asarray(panel),cv2.COLOR_RGB2BGR)
             scale=min(1.,1400/display.shape[1],900/display.shape[0])
-            cv2.imshow("ArUco monitor",cv2.resize(display,None,fx=scale,fy=scale))
+            shown=cv2.resize(display,None,fx=scale,fy=scale)
+            h,w=frame.shape[:2]
+            preview_scale=min(1.,1400/w)
+            mouse["context"]=(report,(shown.shape[1],shown.shape[0]),panel.size,
+                (round(w*preview_scale),round(h*preview_scale)),(w,h))
+            cv2.imshow("ArUco monitor",shown)
             key=cv2.waitKey(1)&255
             if key in (27,ord("q")):
                 break
@@ -230,6 +273,14 @@ def main():
                 write_csv(folder/"measurements.csv",report)
             if key==ord("b"):
                 advance=True
+            if key==ord("x"):
+                axes=not axes
+            if key==ord("d"):
+                distances=not distances
+            if key==ord("g"):
+                angles=not angles
+            if key==ord("c"):
+                target=None
             if live and key==ord("a"):
                 focus_result=source.focus(auto=True)
             if live and key in (ord("m"),ord("["),ord("]")) and focus is not None:

@@ -42,3 +42,7 @@ python -m unittest discover -s tests -p test_aruco_monitor.py -v
 
 ## 2026-12-16 合成デモ出力確認・画面改修
 ユーザー提供 preview と report(5).json：1280×720、7/7枚、検出3.6507ms、処理6.5561ms（描画を含まない）。期待XYZ (230,-40,150) mm、推定 (230.36618,-41.76607,152.84926) mm、位置誤差約3.37mm。RMS AGV 0.67883px、パレット0.83528px。合成1枚のみ、実機精度ではない。日本語PNG出力確認、文字重なりと余白を確認。新規共通dashboardをデモ/ライブに接続し、ID引出しラベル・T詳細切替、右側数値欄、登録マーカー四隅の基準XY投影と自動mmグリッド、日本語セット名、軸長既定80mm（--axis-mm、描画用）、映像上の数値ラベル抑制。クリック座標変換は実際のプレビュー寸法を使用。実車外形は未登録のため描かない。新規dashboard試験6件未実行、既存35件も一括回帰対象。次は python -m unittest discover -s tests -p 'test_aruco_monitor*.py' -v と新規出力先 aruco_demo_02 でデモ再生成。GUI実操作、描画の目視再確認、独立レビュー、実機精度は未確認。実機起動・既存校正変更・再学習・マージなし。
+
+
+## 2026-12-16 一括回帰41件・画面最終調整（初期）
+ユーザー提供ログ：HEAD be8d13fe824d7337dd400ccf10bb37b9d3a5b489、指定Anaconda環境、python -m unittest discover -s tests -p "test_aruco_monitor*.py" -v、41/41 OK、0.453秒。改修後preview・report(6).jsonで7枚認識、XYZ (230.36618,-41.76607,152.84926) mm、前回と一致。検出3.6202ms、認識推定6.4369ms、描画除外。下部目盛りと凡例重複、軸文字欠落、右下余白を確認。今回の変更：俯瞰を右下、認識状況を左下、目盛り専用領域とXY軸名、映像の軸文字復活、ライブCLI --synthetic で仮想画像を繰り返し表示（VideoCaptureを作らない、仮想校正のみ）。既存の計算・実機校正不変。新HEADで41件一括回帰と新しいPNG、合成GUI操作は未確認。GUI試験は python -m vision.aruco_monitor_live --synthetic --font C:/Windows/Fonts/meiryo.ttc。マウス左右、B/C/T/X/D/G、S、Q/Esc を確認する。合成固定画像なので動的追跡・実機性能は検証しない。独立レビュー未実施、実機起動・再学習・校正変更・マージなし。

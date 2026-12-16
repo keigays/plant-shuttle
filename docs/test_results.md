@@ -350,3 +350,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-16 一括回帰41件・画面最終調整（初期）
 ユーザー提供ログ：HEAD be8d13fe824d7337dd400ccf10bb37b9d3a5b489、指定Anaconda環境、python -m unittest discover -s tests -p "test_aruco_monitor*.py" -v、41/41 OK、0.453秒。改修後preview・report(6).jsonで7枚認識、XYZ (230.36618,-41.76607,152.84926) mm、前回と一致。検出3.6202ms、認識推定6.4369ms、描画除外。下部目盛りと凡例重複、軸文字欠落、右下余白を確認。今回の変更：俯瞰を右下、認識状況を左下、目盛り専用領域とXY軸名、映像の軸文字復活、ライブCLI --synthetic で仮想画像を繰り返し表示（VideoCaptureを作らない、仮想校正のみ）。既存の計算・実機校正不変。新HEADで41件一括回帰と新しいPNG、合成GUI操作は未確認。GUI試験は python -m vision.aruco_monitor_live --synthetic --font C:/Windows/Fonts/meiryo.ttc。マウス左右、B/C/T/X/D/G、S、Q/Esc を確認する。合成固定画像なので動的追跡・実機性能は検証しない。独立レビュー未実施、実機起動・再学習・校正変更・マージなし。
+
+
+## 2026-12-16 GUI操作試験・選択修正の確認
+ユーザー提供ログ：HEAD b240817725550555cb38af0121edb2dfbdac12ee、指定Anaconda環境、python -m unittest discover -s tests -p "test_aruco_monitor*.py" -v、41/41 OK、0.353秒。合成GUI操作は起動/B/X/D/G/T/S/Qの8項目成功、左/右クリック/Cは未確認または失敗。選択ラベルのクリック対応、明示的解除と初期自動選択の分離、基準/対象色分けを56f5f034974ed8c2e532973c5ecc5dca19c8b781までに実装。ユーザー再GUI試験で左/右クリック/Cの3項目成功。GUI累計11/11（変更前後の累計、再試験時のHEADログ未提示）。新規 test_aruco_monitor_selection.py 4件、ラベルの縮小座標、マーカー本体、曖昧なラベル、パネル外選択拒否。未実行。最新コードで45件一括回帰が必要。独立レビュー・実機精度未確認。実機起動・校正変更・再学習・マージなし。

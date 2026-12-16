@@ -32,6 +32,19 @@ def display_to_image(x,y,display_size,panel_size,image_preview_size,image_size):
     return px*iw/vw,py*ih/vh
 
 
+def pick_display_group(report,x,y,display_size,panel_size,preview_size,image_size,regions):
+    """Clickable rendered ID labels plus marker polygons; reject ambiguous hits."""
+    uv=display_to_image(x,y,display_size,panel_size,preview_size,image_size)
+    if uv is None:
+        return None
+    px=x*panel_size[0]/display_size[0]
+    py=y*panel_size[1]/display_size[1]
+    labels={name for name,(x0,y0,x1,y1) in regions if x0<=px<=x1 and y0<=py<=y1}
+    if labels:
+        return next(iter(labels)) if len(labels)==1 else None
+    return pick_group(report,uv)
+
+
 def project(points,calibration):
     import cv2
     i=calibration.intrinsics

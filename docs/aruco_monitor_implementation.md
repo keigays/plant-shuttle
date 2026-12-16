@@ -12,3 +12,7 @@ python -m unittest discover -s tests -p test_aruco_monitor.py -v
 6試験作成（割当境界、重複、画素寸法、距離、回転した基準、合成マーカー検出）。指定Windows環境で未実行、成功件数なし。既存テスト回帰も未実行。姿勢アダプタの合成投影試験、日本語フォント描画、実際の4K画像を追加検証する必要あり。
 ## 残り
 ライブ映像・動画再生、4Kカメラ設定とフォーカスUI、任意点選択、色付き距離/角度線・軸・俯瞰図、CSV、全セットの未検出表示、品質診断強化、複数視点三角測量は未実装。既存PR31〜34は未マージのため取り込まない。今回の変更は保存画像の初期版のみ。独立レビュー未実施。実機操作・マージ不可。
+
+
+## 2026-12-16 第1段階の試験結果・姿勢追加試験
+ユーザー提供ログ：HEAD d817f57c2ea43ad15654e065ce4c3ae5a1188931、Windows Anaconda plant-shuttle の python.exe、python -m unittest discover -s tests -p test_aruco_monitor.py -v、6/6 OK、0.361秒。合成検出・基本計算のみ、実機精度や姿勢アダプタの合格ではない。未追跡ローカルファイルは保全。PR37はopen/draft、マージなし。追加 tests/test_aruco_monitor_pose.py（5件、コミット82eed6c30773ecf1768c29d569e044b2ca334242）：床面原点への高さ補正、パレット2枚観測と相対座標、1枚拒否、配置欠落拒否、非平面拒否。指定環境未実行。次は python -m unittest discover -s tests -p test_aruco_monitor_pose.py -v を1回。既存6件はコード不変のため再試験不要。ライブ機能・日本語画面・色付き距離線・俯瞰図は引き続き未実装、独立レビュー未実施。実機起動・校正変更・マージは禁止。

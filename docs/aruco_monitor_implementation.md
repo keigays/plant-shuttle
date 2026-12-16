@@ -16,3 +16,9 @@ python -m unittest discover -s tests -p test_aruco_monitor.py -v
 
 ## 2026-12-16 第1段階の試験結果・姿勢追加試験
 ユーザー提供ログ：HEAD d817f57c2ea43ad15654e065ce4c3ae5a1188931、Windows Anaconda plant-shuttle の python.exe、python -m unittest discover -s tests -p test_aruco_monitor.py -v、6/6 OK、0.361秒。合成検出・基本計算のみ、実機精度や姿勢アダプタの合格ではない。未追跡ローカルファイルは保全。PR37はopen/draft、マージなし。追加 tests/test_aruco_monitor_pose.py（5件、コミット82eed6c30773ecf1768c29d569e044b2ca334242）：床面原点への高さ補正、パレット2枚観測と相対座標、1枚拒否、配置欠落拒否、非平面拒否。指定環境未実行。次は python -m unittest discover -s tests -p test_aruco_monitor_pose.py -v を1回。既存6件はコード不変のため再試験不要。ライブ機能・日本語画面・色付き距離線・俯瞰図は引き続き未実装、独立レビュー未実施。実機起動・校正変更・マージは禁止。
+
+
+## 2026-12-16 姿勢試験結果・ライブ取得初期実装
+ユーザー提供ログ：HEAD a0a7707268322d0a01d5acd5407f0ef87d2495bf、Windows Anaconda plant-shuttle、python -m unittest discover -s tests -p test_aruco_monitor_pose.py -v、5/5 OK、0.286秒。先行6件と合計11件（段階別、回帰一括ではない）。物理精度未評価。
+新規 vision/aruco_monitor_live.py：既存analyze/render再利用、保存動画または別途許可されたUSBカメラ、4K初期要求、DShow/MSMF選択、FOURCC任意、実画像解像度・ドライバ報告FPS・ループFPS・検出時間・AF/焦点生値を記録。元画像で検出、画面のみ縮小。Sで新規フォルダへ元PNG/描画PNG/JSON、Q/Esc終了。AF/手動は要求と読取値を区別（ドライバ動作未確認）。現段階のライブは未校正の画素診断のみ。M/[ ]には起動時の明示焦点値が必要。動画の再生速度は実時間に同期しない。カメラreadのブロック上限は保証しない。実機を起動せず、既存校正・制御経路不変。
+新規 tests/test_aruco_monitor_live.py 9件（模擬バックエンド、保存一時フォルダのみ）：承認ガード、4K要求と実解像度の差、open/read失敗時解放、動画EOF、フォーカス成功/失敗、FOURCC、保存上書き拒否。指定環境未実行。次は python -m unittest discover -s tests -p test_aruco_monitor_live.py -v。GUI描画、実カメラAF値、4K能力は未確認。ライブ校正値・配置入力、距離線/俯瞰図、選択UI、CSVは残り。独立レビュー未実施、PR37マージなし。

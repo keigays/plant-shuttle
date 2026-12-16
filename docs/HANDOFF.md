@@ -47,3 +47,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-16 オーバーレイ試験結果・統合デモ
 ユーザー提供ログ HEAD d41e11ebbff9937c682d07e3a58b399ae3e7ce80、指定Anaconda環境、test_aruco_monitor_overlay.py 7/7 OK 0.351秒、test_aruco_monitor_live.py 9/9 OK 0.049秒。異なる試験累計32件（段階別、回帰重複除外）。追加 vision/aruco_monitor_demo.py は合成投影した実際の辞書マーカー画像から認識・姿勢推定・相対計測・描画・俯瞰・保存を通すオフライン専用デモ。仮想40mmマーカー、仮想校正と配置のみ、本番サイズ・校正値ではない。期待相対XYZは (230,-40,150) mm。追加 tests/test_aruco_monitor_demo.py 3件未実行、合成検出・相対計算・消失処理。合成許容差20mmはスモークテスト専用。指定環境で試験後、python -m vision.aruco_monitor_demo --font C:/Windows/Fonts/meiryo.ttc --output my_test_images/aruco_demo_01（フォント存在確認、新規出力先）で画像・JSON・CSVを生成。カメラなし。GUIクリック/DPI・実機精度・独立レビュー未確認。実機起動、既存校正変更、再学習、マージなし。
+
+
+## 2026-12-16 合成デモ統合試験の修正・再試験
+ユーザー提供ログ：HEAD a145600a9a7d1851a1d68b6fafc8a1049db31493 では test_aruco_monitor_demo.py 3件すべてTypeError、0.040秒。原因はデモの歪み係数にNumPy float64を渡したこと。08159433a1b1986f6c7944bdfad0a646e72315cd でPython floatへ変換、既存型チェック・校正・試験条件不変。同HEADで指定Anaconda plant-shuttle、python -m unittest discover -s tests -p test_aruco_monitor_demo.py -v、3/3 OK、0.342秒。異なる試験累計35件（段階別、一括回帰ではない）。合成マーカー検出、相対XYZスモークテスト、消失処理確認。物理精度・日本語PNG・GUI操作・独立レビューは未確認。次はカメラなしデモのPNG/JSON/CSV生成と確認。実機起動・既存校正変更・再学習・マージなし。

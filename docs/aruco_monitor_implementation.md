@@ -50,3 +50,18 @@ python -m unittest discover -s tests -p test_aruco_monitor.py -v
 
 ## 2026-12-16 GUI操作試験・選択修正の確認
 ユーザー提供ログ：HEAD b240817725550555cb38af0121edb2dfbdac12ee、指定Anaconda環境、python -m unittest discover -s tests -p "test_aruco_monitor*.py" -v、41/41 OK、0.353秒。合成GUI操作は起動/B/X/D/G/T/S/Qの8項目成功、左/右クリック/Cは未確認または失敗。選択ラベルのクリック対応、明示的解除と初期自動選択の分離、基準/対象色分けを56f5f034974ed8c2e532973c5ecc5dca19c8b781までに実装。ユーザー再GUI試験で左/右クリック/Cの3項目成功。GUI累計11/11（変更前後の累計、再試験時のHEADログ未提示）。新規 test_aruco_monitor_selection.py 4件、ラベルの縮小座標、マーカー本体、曖昧なラベル、パネル外選択拒否。未実行。最新コードで45件一括回帰が必要。独立レビュー・実機精度未確認。実機起動・校正変更・再学習・マージなし。
+
+
+## 2026-12-16 独立レビュー指摘No.1〜14への対応（Claude Code実装）
+ユーザー一括承認：指摘の妥当性確認と修正、回転・座標・異常系試験、校正条件の記録・照合、JSON/CSV拡充、保存保護、補正比較、AGV昇降状態の配置管理、GUI改善、実機検証手順書、無接続試験、commit/push/PR37更新。USBカメラ起動・実際の4K校正・AGV/アーム操作・再学習・マージは対象外。注意：レビュー担当のClaude Codeが今回は実装も担当したため、本変更に独立レビューはない（自己レビューのみ）。基準HEAD c6416ec。
+- No.1 回転方向：式は正しいことを確認。姿勢・画像・4K合成で yaw ±30/90/±150/179度、方向角4象限と±180度、鏡映配置拒否、残差・曖昧解拒否の試験を追加（tests/test_aruco_monitor_rotation.py 7件）。
+- No.2/7/8 校正条件：新 vision/aruco_monitor_record.py。条件記録JSON（形式 plant-shuttle.aruco-calibration-conditions v1）はNPZのSHA256・カメラ名・校正名・解像度・取得方式・FOURCC・焦点要求値/読取値・AF読取値を持ち、読込時にNPZと照合。ライブ実寸計測は --conditions-record 必須（旧 --calibration-focus/--calibration-af-raw は廃止）。毎フレーム metric_gate で照合し、不一致理由を画面とJSONに出す。保存動画は「撮影条件未確認」、保存画像も同様に記録。カメラ識別は declared_unverified と記録。
+- 4K校正：新 vision/aruco_calibration_record.py。ライブ表示のS保存フォルダだけを入力に、条件が全画像で一致する場合のみ calibrateCamera を行い、既存形式のNPZと条件記録を新規ファイルに出力（上書きしない）。既存 camera_params.npz・calibration/ のスクリプトは不変。
+- No.3 記録：JSONに record（撮影時刻UTC、検出設定、校正要約、閾値、配置ファイル名とSHA256、昇降状態、コミットと未コミット変更の有無、条件記録のSHA256）。CSVを29列に拡充（is_base、理由、枚数/登録枚数、RMS、昇降状態、補正方式、校正/配置ハッシュ、コミット）。PC固有パスは記録しない。
+- No.4 保存：JSON/CSV/PNGをすべて作ってから一時フォルダへ書き、fsync後に改名。失敗時は一時フォルダを消し、既存フォルダは変えない。GUIは保存失敗を表示して継続。焦点の生値の非数はNoneに変換。
+- No.5 補正：--refinement none/subpix/contour/apriltag（既定none、記録される）。保存画像ツール --compare-refinement で方式間の角のずれと姿勢を出力（精度ではない）。合成画像では明確な優劣なし。
+- No.6 昇降状態：配置JSONのAGVは lift_states 必須、--lift-state agv_N=STATE で宣言。未宣言・未登録状態・余分な宣言・不正ID表記を拒否。
+- No.9/10 GUI：選択を Selection に分離。推定不可のセットを基準にしない、基準と同じ対象を拒否、R で自動選択に戻る、基準/対象の「今フレーム未検出」「推定不可: 理由」を表示、操作メッセージ表示。
+- No.11 ID重複：解析経路で姿勢・相対値を出さない試験を追加。No.12 FOURCC指定を手順書とヘルプに記載。No.13 相対計算で校正版名を保持し混在を拒否。No.14 未使用import削除。
+- 試験追加：rotation 7件、records 15件、states 12件（計34件）。手順書 docs/aruco_real_device_test_procedure.md。
+- 未確認：GUI実操作（新表示・Rキー・保存失敗表示）、実カメラでの値、先生の設計書との照合、実物の精度、許容差。

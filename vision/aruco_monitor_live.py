@@ -1,16 +1,18 @@
 """Observation-only viewer. Opening a camera requires separate human approval."""
 import argparse
-import json
 import math
 from pathlib import Path
 import time
 import numpy as np
-from .aruco_monitor import analyze, render
-from .aruco_monitor_view import select_base, rebase, draw_topdown, write_csv
-from .aruco_monitor_overlay import draw_overlay, pick_group, display_to_image, pick_display_group
+from .aruco_monitor import analyze, add_metric_arguments, load_metric_inputs
+from .aruco_monitor_view import Selection
+from .aruco_monitor_overlay import draw_overlay, pick_display_group
 from .aruco_monitor_dashboard import compose
-from .calibration import load_legacy_intrinsics
 from .markers import PoseLimits
+from .aruco_monitor_record import (save_snapshot, finite_or_none, metric_gate,
+    load_conditions_record, code_revision)
+
+__all__ = ["DiagnosticCapture", "fourcc_text", "save_snapshot", "main"]
 
 
 def fourcc_text(value):
@@ -23,7 +25,7 @@ def fourcc_text(value):
 class DiagnosticCapture:
     """Injected backend for offline tests; never opens a device on import."""
     def __init__(self, factory, *, live, approved=False, width=3840,
-                 height=2160, fourcc=None):
+                 height=2160, fourcc=None, backend=None):
         import cv2
         if live and approved is not True:
             raise PermissionError("Separate live-camera approval required")
@@ -32,6 +34,8 @@ class DiagnosticCapture:
         if fourcc is not None and (len(fourcc)!=4 or not fourcc.isascii()):
             raise ValueError("invalid FOURCC")
         self.live=live
+        self.backend=backend if live else None
+        self.fourcc_requested=fourcc if live else None
         self.requested=[width,height] if live else None
         self.cap=factory()
         try:
@@ -39,6 +43,7 @@ class DiagnosticCapture:
                 raise RuntimeError("capture open failed")
             self.requests={}
             if live:
+                # FOURCC before resolution: DirectShow often needs MJPG for 4K.
                 if fourcc is not None:
                     self.requests["fourcc"]=bool(self.cap.set(cv2.CAP_PROP_FOURCC,
                         cv2.VideoWriter_fourcc(*fourcc)))
@@ -77,18 +82,21 @@ class DiagnosticCapture:
         if not auto and af_ok:
             focus_ok=bool(self.cap.set(cv2.CAP_PROP_FOCUS,float(value)))
         return {"auto_requested":auto,"auto_set_ok":af_ok,
-                "focus_set_ok":focus_ok,"auto_raw":self.cap.get(cv2.CAP_PROP_AUTOFOCUS),
-                "focus_raw":self.cap.get(cv2.CAP_PROP_FOCUS)}
+                "focus_requested":None if auto else float(value),
+                "focus_set_ok":focus_ok,
+                "auto_raw":finite_or_none(self.cap.get(cv2.CAP_PROP_AUTOFOCUS)),
+                "focus_raw":finite_or_none(self.cap.get(cv2.CAP_PROP_FOCUS))}
 
     def metadata(self,frame):
         import cv2
         def number(prop):
-            v=float(self.cap.get(prop))
-            return v if math.isfinite(v) else None
+            return finite_or_none(self.cap.get(prop))
         v=number(cv2.CAP_PROP_FOURCC)
         return {"requested_resolution":self.requested,
                 "actual_resolution":[frame.shape[1],frame.shape[0]],
                 "property_set_results":self.requests,
+                "backend":self.backend,
+                "fourcc_requested":self.fourcc_requested,
                 "reported_fps":number(cv2.CAP_PROP_FPS),
                 "fourcc":fourcc_text(v) if v is not None else None,
                 "autofocus_raw":number(cv2.CAP_PROP_AUTOFOCUS) if self.live else None,
@@ -101,18 +109,32 @@ class DiagnosticCapture:
             cap.release()
 
 
-def save_snapshot(folder,frame,preview,report):
-    """Create a new directory; never overwrite existing measurement evidence."""
-    import cv2
-    folder=Path(folder)
-    folder.mkdir(parents=True,exist_ok=False)
-    ok,data=cv2.imencode(".png",frame)
-    if not ok:
-        raise RuntimeError("image encoding failed")
-    (folder/"raw.png").write_bytes(data.tobytes())
-    preview.save(folder/"preview.png")
-    (folder/"report.json").write_text(json.dumps(report,ensure_ascii=False,
-        indent=2,allow_nan=False),encoding="utf-8")
+def handle_key(key, state):
+    """Keyboard actions that do not touch the device; returns a device action."""
+    sel=state["selection"]
+    if key in (27,ord("q")):
+        return "quit"
+    if key==ord("s"):
+        return "save"
+    if key==ord("b"):
+        state["advance"]=True
+    if key==ord("x"):
+        state["axes"]=not state["axes"]
+    if key==ord("d"):
+        state["distances"]=not state["distances"]
+    if key==ord("g"):
+        state["angles"]=not state["angles"]
+    if key==ord("c"):
+        sel.clear_target()
+    if key==ord("r"):
+        sel.restore_auto()
+    if key==ord("t"):
+        state["detail"]=not state["detail"]
+    if key==ord("a"):
+        return "autofocus"
+    if key in (ord("m"),ord("["),ord("]")):
+        return {ord("m"):"manual",ord("["):"focus_down",ord("]"):"focus_up"}[key]
+    return None
 
 
 def main():
@@ -128,24 +150,19 @@ def main():
     p.add_argument("--backend",choices=["dshow","msmf"],default="dshow")
     p.add_argument("--width",type=int,default=3840)
     p.add_argument("--height",type=int,default=2160)
-    p.add_argument("--fourcc")
+    p.add_argument("--fourcc",help="例: MJPG（DirectShowの4Kでは多くの機種で必要）")
     p.add_argument("--font",type=Path,required=True)
     p.add_argument("--output",type=Path,default=Path("my_test_images/aruco_monitor"))
-    p.add_argument("--geometry",type=Path)
-    p.add_argument("--calibration",type=Path)
-    p.add_argument("--camera-id")
-    p.add_argument("--calibration-id")
-    p.add_argument("--max-rms",type=float)
-    p.add_argument("--max-corner-error",type=float)
-    p.add_argument("--min-solution-gap",type=float)
-    p.add_argument("--calibration-focus",type=float)
-    p.add_argument("--calibration-af-raw",type=float)
+    add_metric_arguments(p)
+    p.add_argument("--conditions-record",type=Path,
+        help="校正条件記録JSON（ライブ実寸計測で必須）")
     p.add_argument("--base")
     p.add_argument("--focus",type=float)
     p.add_argument("--focus-step",type=float,default=5)
     p.add_argument("--axis-mm",type=float,default=80.)
     args=p.parse_args()
     live=args.camera is not None
+    mode="live" if live else "synthetic" if args.synthetic else "video"
     if live and (not args.live_approved or args.camera<0):
         p.error("camera requires separate approval and --live-approved")
     if args.focus is not None and (not math.isfinite(args.focus) or args.focus<0):
@@ -155,33 +172,32 @@ def main():
     if not math.isfinite(args.focus_step) or args.focus_step<=0:
         p.error("invalid focus step")
     metric=any(v is not None for v in (args.geometry,args.calibration))
-    geometry=calibration=limits=None
-    if metric:
-        if not all(v is not None for v in (args.geometry,args.calibration,args.camera_id,
-                args.calibration_id,args.max_rms,args.max_corner_error,args.min_solution_gap)):
-            p.error("metric mode requires geometry, calibration, identity and explicit limits")
-        if live and (args.focus is None or args.calibration_focus is None or
-                args.calibration_af_raw is None or args.focus!=args.calibration_focus):
-            p.error("live metric mode requires declared matching fixed focus and AF raw value")
-        raw=json.loads(args.geometry.read_text(encoding="utf-8"))
-        geometry={name:{int(i):c for i,c in board.items()} for name,board in raw.items()}
-        calibration=load_legacy_intrinsics(args.calibration,camera_id=args.camera_id,
-            calibration_id=args.calibration_id,expected_resolution=(args.width,args.height),
-            max_rms_px=args.max_rms)
-        limits=PoseLimits(2,args.max_corner_error,args.min_solution_gap)
-    if args.synthetic and metric:
+    if args.synthetic and (metric or args.conditions_record or args.lift_state):
         p.error("synthetic mode uses only its own virtual calibration")
+    geometry=calibration=limits=record=None
+    context={"lift_states":{},"code_revision":code_revision()}
+    if metric:
+        calibration,geometry,limits,context=load_metric_inputs(p,args,(args.width,args.height))
+        if args.conditions_record is not None:
+            try:
+                record=load_conditions_record(args.conditions_record,calibration)
+            except (ValueError,KeyError) as exc:
+                p.error(f"conditions record: {exc}")
+            context["conditions_record"]={"file_name":args.conditions_record.name,
+                                          "sha256":record["record_sha256"]}
+        if live and (record is None or args.focus is None or
+                     args.focus!=record["capture"]["focus_requested"]):
+            p.error("live metric mode requires --conditions-record and the recorded manual focus")
+    elif args.conditions_record is not None:
+        p.error("--conditions-record requires calibration and geometry")
     synthetic_frame=None
     if args.synthetic:
         from .aruco_monitor_demo import scene
         synthetic_frame,calibration,geometry,_=scene()
         limits=PoseLimits(2,3.,0.001)
-    base=args.base
-    advance=False
-    target=None
-    auto_target=True
-    axes=distances=angles=True
-    detail=False
+        context["calibration_note"]="virtual synthetic calibration"
+    state={"selection":Selection(args.base),"advance":False,"axes":True,
+           "distances":True,"angles":True,"detail":False}
     mouse={"hit":None,"context":None}
     def on_mouse(event,x,y,flags,param):
         if event not in (cv2.EVENT_LBUTTONDOWN,cv2.EVENT_RBUTTONDOWN):
@@ -192,13 +208,14 @@ def main():
         old_report,display_size,panel_size,preview_size,image_size,regions=ctx
         hit=pick_display_group(old_report,x,y,display_size,panel_size,preview_size,image_size,regions)
         if hit is not None:
-            mouse["hit"]=(event,hit)
+            button="base" if event==cv2.EVENT_RBUTTONDOWN else "target"
+            mouse["hit"]=(button,hit,old_report)
     font=ImageFont.truetype(str(args.font),18)
     backend=cv2.CAP_DSHOW if args.backend=="dshow" else cv2.CAP_MSMF
     factory=(lambda:cv2.VideoCapture(args.camera,backend)) if live else (
         lambda:cv2.VideoCapture(str(args.video)))
     source=None if args.synthetic else DiagnosticCapture(factory,live=live,approved=args.live_approved,
-        width=args.width,height=args.height,fourcc=args.fourcc)
+        width=args.width,height=args.height,fourcc=args.fourcc,backend=args.backend)
     focus=args.focus
     focus_result=None
     seq=0
@@ -215,35 +232,24 @@ def main():
             now=time.perf_counter()
             meta=({"source":"synthetic_demo","actual_resolution":[frame.shape[1],frame.shape[0]],
                    "autofocus_raw":None,"focus_raw":None} if args.synthetic else source.metadata(frame))
-            allowed=args.synthetic or (metric and meta["actual_resolution"]==[args.width,args.height])
-            if live and metric:
-                allowed=allowed and bool(focus_result and focus_result["auto_set_ok"] and
-                    focus_result["focus_set_ok"] and meta["focus_raw"]==args.calibration_focus and
-                    meta["autofocus_raw"]==args.calibration_af_raw)
+            gate=metric_gate(mode=mode,metric=metric,
+                expected_resolution=(args.width,args.height) if live or metric else None,
+                meta=meta,focus_result=focus_result,record=record,
+                requested_focus=focus_result.get("focus_requested") if focus_result else None)
+            allowed=gate["allowed"]
             report=analyze(frame,calibration=calibration if allowed else None,
-                           geometry=geometry,limits=limits)
-            if advance:
-                base=select_base(report,base,advance=True)
-                advance=False
-            elif base is None:
-                base=select_base(report)
+                           geometry=geometry,limits=limits,refinement=args.refinement,
+                           context=dict(context,conditions_status=gate["status"]))
             if mouse["hit"] is not None:
-                event,hit=mouse["hit"]
+                button,hit,shown=mouse["hit"]
                 mouse["hit"]=None
-                if event==cv2.EVENT_RBUTTONDOWN:
-                    base=hit
-                else:
-                    target=hit
-                    auto_target=False
-            rebase(report,base)
-            if auto_target and len(report["relative"])==1:
-                target=next(iter(report["relative"]))
-            elif auto_target:
-                target=None
-            report["selected_target"]=target
-            report["selected_measurement"]=report["relative"].get(target)
-            report["overlay_flags"]={"axes":axes,"distances":distances,"angles":angles}
+                state["selection"].click(button,hit,shown)
+            state["selection"].apply(report,advance=state["advance"])
+            state["advance"]=False
+            sel=state["selection"]
+            report["overlay_flags"]={k:state[k] for k in ("axes","distances","angles")}
             report["metric_enabled"]=bool(allowed)
+            report["metric_gate"]=gate
             seq+=1
             report.update(meta)
             report["frame_number"]=seq
@@ -251,51 +257,42 @@ def main():
             report["focus_request_result"]=focus_result
             last=now
             marked=draw_overlay(frame,report,calibration if allowed else None,
-                target=target,axes=axes,distances=distances,angles=angles,
-                axis_mm=args.axis_mm,labels=False)
+                target=sel.target,axes=state["axes"],distances=state["distances"],
+                angles=state["angles"],axis_mm=args.axis_mm,labels=False)
             regions=[]
-            panel,preview_size=compose(marked,report,args.font,geometry=geometry,detail=detail,hit_regions=regions)
+            panel,preview_size=compose(marked,report,args.font,geometry=geometry,
+                detail=state["detail"],hit_regions=regions)
             d=ImageDraw.Draw(panel)
             fps=report["observed_loop_fps"]
             d.text((12,panel.height-30),
                 f"解像度 {report['actual_resolution']} / FPS {fps or 0:.1f} / AF {report['autofocus_raw']} / 焦点 {report['focus_raw']}",
                 font=font,fill="white")
-            d.text((panel.width-490,panel.height-55),"左:対象 右:基準 B:切替 C:解除 T:詳細",font=font,fill="white")
-            d.text((panel.width-490,panel.height-30),"X/D/G:表示 S:保存 A/M:AF [ ]:焦点 Q:終了",font=font,fill="white")
+            d.text((panel.width-520,panel.height-55),"左:対象 右:基準 B:切替 C:解除 R:自動 T:詳細",font=font,fill="white")
+            d.text((panel.width-520,panel.height-30),"X/D/G:表示 S:保存 A/M:AF [ ]:焦点 Q:終了",font=font,fill="white")
             display=cv2.cvtColor(np.asarray(panel),cv2.COLOR_RGB2BGR)
             scale=min(1.,1400/display.shape[1],900/display.shape[0])
             shown=cv2.resize(display,None,fx=scale,fy=scale)
             h,w=frame.shape[:2]
-            preview_scale=min(1.,1400/w)
             mouse["context"]=(report,(shown.shape[1],shown.shape[0]),panel.size,
                 preview_size,(w,h),regions)
             cv2.imshow("ArUco monitor",shown)
-            key=cv2.waitKey(30 if args.synthetic else 1)&255
-            if key in (27,ord("q")):
+            action=handle_key(cv2.waitKey(30 if args.synthetic else 1)&255,state)
+            if action=="quit":
                 break
-            if key==ord("s"):
+            if action=="save":
                 folder=args.output/str(time.time_ns())
-                save_snapshot(folder,frame,panel,report)
-                write_csv(folder/"measurements.csv",report)
-            if key==ord("b"):
-                advance=True
-            if key==ord("x"):
-                axes=not axes
-            if key==ord("d"):
-                distances=not distances
-            if key==ord("g"):
-                angles=not angles
-            if key==ord("c"):
-                target=None
-                auto_target=False
-            if key==ord("t"):
-                detail=not detail
-            if live and key==ord("a"):
+                try:
+                    save_snapshot(folder,frame,panel,report)
+                    sel.message=f"保存しました: {folder.name}"
+                except Exception as exc:
+                    # Partial folders are removed by save_snapshot; keep running.
+                    sel.message=f"保存失敗（何も保存していません）: {type(exc).__name__}: {exc}"
+            if live and action=="autofocus":
                 focus_result=source.focus(auto=True)
-            if live and key in (ord("m"),ord("["),ord("]")) and focus is not None:
-                if key==ord("["):
-                    focus=max(0,focus-args.focus_step)
-                if key==ord("]"):
+            if live and action in ("manual","focus_down","focus_up") and focus is not None:
+                if action=="focus_down":
+                    focus=max(0.,focus-args.focus_step)
+                if action=="focus_up":
                     focus+=args.focus_step
                 focus_result=source.focus(auto=False,value=focus)
     finally:

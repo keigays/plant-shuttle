@@ -147,7 +147,7 @@ def compose(image,report,font_path,*,geometry=None,detail=False,hit_regions=None
         target=next(iter(report["relative"]))
     m=report["relative"].get(target)
     rows=sorted(report["groups"].items())
-    right_height=310
+    right_height=440  # up to 17 text lines (values, gate reasons, message)
     left_height=max(camera.height+100,camera.height+70+26*len(rows))
     panel=Image.new("RGB",(max(camera.width,620)+500,
         max(left_height,right_height+350)+80),"#171d26")
@@ -158,9 +158,17 @@ def compose(image,report,font_path,*,geometry=None,detail=False,hit_regions=None
     def line(s,color="white"):
         nonlocal y
         d.text((x,y),s,font=font,fill=color);y+=25
+    warn="#ff7777"
     line("相対位置計測 / 診断専用")
-    line("基準: "+display_name(report.get("base")))
-    line("対象: "+display_name(target) if target is not None else "対象: 未選択（全セット表示）")
+    base_state=report.get("base_state") or ""
+    line("基準: "+display_name(report.get("base"))+(f"（{base_state}）" if base_state else ""),
+         warn if base_state else "white")
+    target_state=report.get("target_state") or ""
+    if target is None:
+        line("対象: 未選択（全セット表示）")
+    else:
+        line("対象: "+display_name(target)+(f"（{target_state}）" if target_state else ""),
+             warn if target_state else "white")
     if m:
         for key,v in zip(("x","y","z"),m["xyz_mm"]):
             line(f"{key.upper()}  {v:+.2f} mm",COLORS[key])
@@ -170,11 +178,21 @@ def compose(image,report,font_path,*,geometry=None,detail=False,hit_regions=None
             v=m[key];line(label+("  未定義" if v is None else f"  {math.degrees(v):+.2f}°"),COLORS[color])
     else:
         line("計測値なし")
+    gate=report.get("metric_gate")
+    if gate:
+        line("計測: "+gate["status"],"white" if gate["allowed"] else warn)
+        for reason in gate["reasons"][:3]:
+            line("  "+reason,warn)
+    if report.get("ui_message"):
+        line(report["ui_message"],"#ffdd55")
     x=12;y=camera.height+10;line("認識状況 / 再投影誤差")
     for name,row in rows:
-        expected=3 if name.startswith("agv_") else 4 if name.startswith(("pallet_","station_")) else None
+        expected=row.get("expected_markers")
         n=len(row["markers"])
         status=f"{display_name(name)}  {n}"+(f"/{expected}" if expected else "")+f" 枚  {row['status']}"
+        lift=((report.get("record") or {}).get("lift_states") or {}).get(name)
+        if lift:
+            status+=f" / 昇降:{lift}"
         if "rms_px" in row:
             status+=f" / RMS {row['rms_px']:.3f} px"
         line(status)

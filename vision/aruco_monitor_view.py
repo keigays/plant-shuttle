@@ -1,7 +1,7 @@
 """Diagnostic visualization of same-frame poses; no hardware access."""
 import csv
+import io
 import math
-import numpy as np
 from .models import RigidTransform
 from .aruco_monitor_core import relative
 
@@ -23,7 +23,9 @@ def rebase(report, base):
     """Do not reuse any previous frame's pose or relative measurements."""
     report["base"]=base
     report["relative"]={}
-    poses={name:RigidTransform(name,"C",row["T_cam_board"],"same-frame","diagnostic")
+    # Keep each pose's calibration revision so relative() rejects mixing.
+    poses={name:RigidTransform(name,"C",row["T_cam_board"],
+                               row.get("pose_revision","unrecorded"),"diagnostic")
            for name,row in report["groups"].items()
            if row.get("status")=="診断用推定" and "T_cam_board" in row}
     if base in poses:
@@ -76,21 +78,125 @@ def draw_topdown(report, font, size=(500,400)):
     return image
 
 
+CSV_FIELDS=["captured_at_utc","frame_number","source","metric_enabled","conditions_status",
+    "base","target","is_base","status","reason","marker_count","expected_markers",
+    "rms_px","max_error_px","x_mm","y_mm","z_mm","xy_distance_mm","distance_mm",
+    "direction_deg","elevation_deg","yaw_deg","lift_state","corner_refinement",
+    "camera_id","calibration_id","calibration_sha256","geometry_sha256","code_commit"]
+
+
+def csv_rows(report):
+    rec=report.get("record") or {}
+    cal=rec.get("calibration") or {}
+    geo=rec.get("geometry") or {}
+    lift=rec.get("lift_states") or {}
+    common=dict(captured_at_utc=rec.get("captured_at_utc"),
+        frame_number=report.get("frame_number"),source=report.get("source"),
+        metric_enabled=report.get("metric_enabled"),
+        conditions_status=(report.get("metric_gate") or {}).get("status"),
+        base=report.get("base"),
+        corner_refinement=(rec.get("detector") or {}).get("corner_refinement"),
+        camera_id=cal.get("camera_id"),calibration_id=cal.get("calibration_id"),
+        calibration_sha256=cal.get("sha256"),geometry_sha256=geo.get("sha256"),
+        code_commit=(rec.get("code_revision") or {}).get("commit"))
+    rows=[]
+    for name,row in sorted(report["groups"].items()):
+        data=dict(common,target=name,is_base=name==report.get("base"),
+                  status=row["status"],reason=row.get("reason"),
+                  marker_count=len(row.get("markers",())),
+                  expected_markers=row.get("expected_markers"),
+                  rms_px=row.get("rms_px"),max_error_px=row.get("max_error_px"),
+                  lift_state=lift.get(name))
+        m=report["relative"].get(name)
+        if m:
+            data.update(zip(("x_mm","y_mm","z_mm"),m["xyz_mm"]))
+            for k in ("xy_distance_mm","distance_mm"):
+                data[k]=m[k]
+            for k in ("direction","elevation","yaw"):
+                v=m[k+"_rad"]
+                data[k+"_deg"]=None if v is None else math.degrees(v)
+        rows.append(data)
+    return rows
+
+
+def csv_text(report):
+    buffer=io.StringIO(newline="")
+    writer=csv.DictWriter(buffer,fieldnames=CSV_FIELDS)
+    writer.writeheader()
+    writer.writerows(csv_rows(report))
+    return buffer.getvalue()
+
+
 def write_csv(path,report):
-    fields=["frame_number","base","target","status","x_mm","y_mm","z_mm",
-            "xy_distance_mm","distance_mm","direction_deg","elevation_deg","yaw_deg"]
+    text=csv_text(report)
     with open(path,"x",encoding="utf-8-sig",newline="") as f:
-        writer=csv.DictWriter(f,fieldnames=fields)
-        writer.writeheader()
-        for name,row in sorted(report["groups"].items()):
-            m=report["relative"].get(name)
-            data=dict(frame_number=report.get("frame_number"),base=report.get("base"),
-                      target=name,status=row["status"])
-            if m:
-                data.update(zip(("x_mm","y_mm","z_mm"),m["xyz_mm"]))
-                for k in ("xy_distance_mm","distance_mm"):
-                    data[k]=m[k]
-                for k in ("direction","elevation","yaw"):
-                    v=m[k+"_rad"]
-                    data[k+"_deg"]=None if v is None else math.degrees(v)
-            writer.writerow(data)
+        f.write(text)
+
+
+def estimable(report,name):
+    row=report["groups"].get(name) or {}
+    return row.get("status")=="診断用推定" and "T_cam_board" in row
+
+
+def group_state(report,name):
+    """Empty when usable in this frame, else a short reason for display."""
+    if name is None or estimable(report,name):
+        return ""
+    row=report["groups"].get(name)
+    if row is None:
+        return "今フレーム未検出"
+    return row["status"]+(f": {row['reason']}" if row.get("reason") else "")
+
+
+class Selection:
+    """Base/target choice. Clicks are judged on the report that was displayed."""
+    def __init__(self,base=None):
+        self.base=base
+        self.target=None
+        self.auto_target=True
+        self.message=None
+
+    def click(self,button,name,shown_report):
+        if button=="base":
+            if not estimable(shown_report,name):
+                self.message=f"基準にできません（{group_state(shown_report,name)}）"
+                return
+            self.base=name
+            self.message=f"基準を{name}に変更"
+            if self.target==name:
+                self.target=None
+                self.auto_target=True
+        elif button=="target":
+            if name==self.base:
+                self.message="基準と同じセットは対象にできません"
+                return
+            self.target=name
+            self.auto_target=False
+            self.message=f"対象を{name}に変更"
+        else:
+            raise ValueError("unknown button")
+
+    def clear_target(self):
+        self.target=None
+        self.auto_target=False
+        self.message="対象解除（全セット表示）"
+
+    def restore_auto(self):
+        self.auto_target=True
+        self.message="対象を自動選択に戻しました"
+
+    def apply(self,report,*,advance=False):
+        """Choose base, compute this frame's relatives, then the auto target."""
+        if advance:
+            self.base=select_base(report,self.base,advance=True)
+        elif self.base is None:
+            self.base=select_base(report)
+        rebase(report,self.base)
+        if self.auto_target:
+            self.target=next(iter(report["relative"])) if len(report["relative"])==1 else None
+        report["selected_target"]=self.target
+        report["selected_measurement"]=report["relative"].get(self.target)
+        report["base_state"]=group_state(report,self.base) if self.base else "基準なし"
+        report["target_state"]=group_state(report,self.target)
+        report["ui_message"]=self.message
+        return report

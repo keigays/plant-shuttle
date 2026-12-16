@@ -67,3 +67,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-16 選択修正後の回帰ログ確定
 ユーザー提供の git rev-parse HEAD と unittest ログを確認：56f5f034974ed8c2e532973c5ecc5dca19c8b781、plant-shuttle、41/41 OK、0.306秒。再GUI左/右/Cは成功（GUI11項目は2版の累計）。8d71ed6d7e05ff22a87445212971f6f8c0675bb5との差分は文書3本と選択試験4件のみ、既存実装不変。45件の一括試験は未実行。独立レビューと実機起動の許可は別途必要。
+
+
+## 2026-12-16 独立レビュー指摘No.1〜14の対応（Claude Code実装・PR37更新）
+ユーザー一括承認の範囲で実装（詳細 docs/aruco_monitor_implementation.md 末尾、手順 docs/aruco_real_device_test_procedure.md）。主な追加：校正条件記録と毎フレーム照合（ライブ実寸計測は --conditions-record 必須）、4K校正計算ツール vision/aruco_calibration_record.py（入力はS保存のみ、カメラ起動なし、新規出力のみ）、JSON/CSVの記録拡充、原子的保存、補正方式の選択と比較、AGV昇降状態ごとの配置、GUI選択の改善。既存 camera_params.npz・calibration/ スクリプトは不変。試験79/79 OK（AI実行、test_results.md）。実装者がレビュー担当と同じため独立レビューなし。次の人の作業：合成GUIの再操作確認（R、保存、表示）、手順書の段階A以降の許可判断、許容差の決定、先生の設計書との照合。USBカメラ起動・4K校正実施・AGV/アーム操作・再学習・マージは未承認。

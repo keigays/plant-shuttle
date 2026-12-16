@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 import math
 import numpy as np
 from .models import RigidTransform
-from .markers import MarkerDefinition, MarkerBoard, MarkerPoseEstimator, PoseLimits
+from .markers import MarkerDefinition, MarkerBoard, MarkerPoseEstimator
 
 
 def group_id(marker_id):
@@ -36,16 +36,89 @@ def partition(observations):
     return dict(groups), conflicts
 
 
-def detect(image):
+def expected_markers(name):
+    """Registered marker count per set: AGV 3, pallet/station 4."""
+    if name.startswith("agv_"):
+        return 3
+    if name.startswith(("pallet_", "station_")):
+        return 4
+    return None
+
+
+# OpenCV constant names; the setting is recorded with every report.
+REFINEMENTS = {"none": "CORNER_REFINE_NONE", "subpix": "CORNER_REFINE_SUBPIX",
+               "contour": "CORNER_REFINE_CONTOUR", "apriltag": "CORNER_REFINE_APRILTAG"}
+
+
+def detector_settings(refinement):
+    if refinement not in REFINEMENTS:
+        raise ValueError("unknown corner refinement")
+    return {"dictionary": "DICT_4X4_250", "corner_refinement": refinement,
+            "opencv_constant": REFINEMENTS[refinement], "other_parameters": "OpenCV default"}
+
+
+def detect(image, refinement="none"):
     import cv2
+    detector_settings(refinement)
     dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_250)
-    detector = cv2.aruco.ArucoDetector(dictionary)
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = getattr(cv2.aruco, REFINEMENTS[refinement])
+    detector = cv2.aruco.ArucoDetector(dictionary, params)
     corners, ids, _ = detector.detectMarkers(image)
     if ids is None:
         return ()
     return tuple((int(i), tuple(tuple(float(v) for v in p)
                  for p in c.reshape(4, 2)))
                  for i, c in zip(ids.flatten(), corners, strict=True))
+
+
+def parse_lift_states(items):
+    """CLI values NAME=STATE, for example agv_1=down."""
+    result = {}
+    for item in items or ():
+        name, sep, state = item.partition("=")
+        if not sep or not name.startswith("agv_") or not state or name in result:
+            raise ValueError("lift state must be unique agv_N=STATE")
+        result[name] = state
+    return result
+
+
+def resolve_geometry(raw, lift_states):
+    """Flatten a geometry file. AGV sets must give one layout per lift state.
+
+    Format: {"pallet_1": {"0": corners, ...},
+             "agv_1": {"lift_states": {"down": {"220": corners, ...}, ...}}}
+    The selected state is an operator declaration, not an AGV sensor reading.
+    """
+    if type(raw) is not dict or not raw:
+        raise ValueError("geometry must be a non-empty object")
+    lift_states = dict(lift_states or {})
+    result = {}
+    for name, board in raw.items():
+        if type(board) is not dict:
+            raise ValueError("invalid geometry entry")
+        if "lift_states" in board:
+            if set(board) != {"lift_states"} or type(board["lift_states"]) is not dict:
+                raise ValueError("invalid lift state geometry")
+            if name not in lift_states:
+                raise ValueError(f"lift state required for {name}")
+            state = lift_states.pop(name)
+            if state not in board["lift_states"]:
+                raise ValueError(f"unregistered lift state {state} for {name}")
+            board = board["lift_states"][state]
+            if type(board) is not dict:
+                raise ValueError("invalid lift state geometry")
+        elif name.startswith("agv_"):
+            raise ValueError(f"{name} requires per-lift-state geometry")
+        ids = {}
+        for key, corners in board.items():
+            if type(key) is not str or not key.isdecimal() or str(int(key)) != key:
+                raise ValueError("marker id keys must be decimal strings")
+            ids[int(key)] = corners
+        result[name] = ids
+    if lift_states:
+        raise ValueError("lift state given for unregistered set")
+    return result
 
 
 def pixel_info(corners):

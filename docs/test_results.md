@@ -358,3 +358,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-16 選択修正後の回帰ログ確定
 ユーザー提供の git rev-parse HEAD と unittest ログを確認：56f5f034974ed8c2e532973c5ecc5dca19c8b781、plant-shuttle、41/41 OK、0.306秒。再GUI左/右/Cは成功（GUI11項目は2版の累計）。8d71ed6d7e05ff22a87445212971f6f8c0675bb5との差分は文書3本と選択試験4件のみ、既存実装不変。45件の一括試験は未実行。独立レビューと実機起動の許可は別途必要。
+
+
+## 2026-12-16 独立レビュー指摘対応後の一括回帰（AI実行）
+Claude Codeが実行。環境 C:\…\anaconda3\envs\plant-shuttle\python.exe（sys.executable確認、Python 3.14.10）。対象：基準 c6416ec に指摘対応の変更を加えた作業ツリー（このあと同内容を1コミットにまとめる。コミット後の再実行はしていない）。コマンド python -m unittest discover -s tests -p "test_aruco_monitor*.py"、79/79 OK、1.248秒（既存45件＝前回41件＋未実行だった選択試験4件、新規34件）。開発中の途中実行：既存45件で合成デモの型エラー3件（NumPy値をCameraIntrinsicsへ渡した）→修正後OK、states試験1件は provenance の誤りと高さ符号の期待値の誤り（試験側）→修正後OK。カメラ・GUI窓を開く試験はなし（FakeCapture・合成画像・一時フォルダのみ）。追加の確認：合成デモ（yaw 30度）のPNG/JSON/CSV出力と、保存画像の --compare-refinement の出力をスクラッチ領域で確認（相対回転角 +29.92度、4方式とも7枚検出、補正なしとの角の差 最大0.71〜1.64px）。GUI実操作・実カメラ・実物精度は未確認。

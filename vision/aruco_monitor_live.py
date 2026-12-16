@@ -8,6 +8,7 @@ import numpy as np
 from .aruco_monitor import analyze, render
 from .aruco_monitor_view import select_base, rebase, draw_topdown, write_csv
 from .aruco_monitor_overlay import draw_overlay, pick_group, display_to_image
+from .aruco_monitor_dashboard import compose
 from .calibration import load_legacy_intrinsics
 from .markers import PoseLimits
 
@@ -141,12 +142,15 @@ def main():
     p.add_argument("--base")
     p.add_argument("--focus",type=float)
     p.add_argument("--focus-step",type=float,default=5)
+    p.add_argument("--axis-mm",type=float,default=80.)
     args=p.parse_args()
     live=args.camera is not None
     if live and (not args.live_approved or args.camera<0):
         p.error("camera requires separate approval and --live-approved")
     if args.focus is not None and (not math.isfinite(args.focus) or args.focus<0):
         p.error("invalid focus")
+    if not math.isfinite(args.axis_mm) or args.axis_mm<=0:
+        p.error("invalid axis length")
     if not math.isfinite(args.focus_step) or args.focus_step<=0:
         p.error("invalid focus step")
     metric=any(v is not None for v in (args.geometry,args.calibration))
@@ -168,6 +172,7 @@ def main():
     advance=False
     target=None
     axes=distances=angles=True
+    detail=False
     mouse={"hit":None,"context":None}
     def on_mouse(event,x,y,flags,param):
         if event not in (cv2.EVENT_LBUTTONDOWN,cv2.EVENT_RBUTTONDOWN):
@@ -232,37 +237,23 @@ def main():
             report["focus_request_result"]=focus_result
             last=now
             marked=draw_overlay(frame,report,calibration if allowed else None,
-                target=target,axes=axes,distances=distances,angles=angles)
-            preview=render(marked,report,args.font)
-            from PIL import Image
-            top=draw_topdown(report,font)
-            panel=Image.new("RGB",(preview.width+top.width,max(preview.height,top.height)+130),"#20262c")
-            panel.paste(preview,(0,0))
-            panel.paste(top,(preview.width,0))
+                target=target,axes=axes,distances=distances,angles=angles,
+                axis_mm=args.axis_mm,labels=False)
+            panel,preview_size=compose(marked,report,args.font,geometry=geometry,detail=detail)
             d=ImageDraw.Draw(panel)
             fps=report["observed_loop_fps"]
-            d.text((10,panel.height-126),f"実解像度 {report['actual_resolution']} / "
-                   f"形式 {report['fourcc']} / 処理FPS {fps or 0:.1f}",font=font,fill="white")
-            d.text((10,panel.height-102),f"AF読取値 {report['autofocus_raw']} / "
-                   f"焦点読取値 {report['focus_raw']}",font=font,fill="white")
-            d.text((10,panel.height-78),"B:基準切替  S:保存  Q:終了  A:AF要求  M:手動要求  [ ]:焦点調整",
-                   font=font,fill="white")
-            d.text((10,panel.height-52),
-                "左クリック:対象  右クリック:基準  X:軸  D:距離  G:角度  C:対象解除",
+            d.text((12,panel.height-30),
+                f"解像度 {report['actual_resolution']} / FPS {fps or 0:.1f} / AF {report['autofocus_raw']} / 焦点 {report['focus_raw']}",
                 font=font,fill="white")
-            selected=report["selected_measurement"]
-            label=f"対象: {target or '全セット'}"
-            if target is not None:
-                label+=(" / 計測不可" if selected is None else
-                        f" / 3D距離 {selected['distance_mm']:.1f} mm")
-            d.text((10,panel.height-26),label,font=font,fill="white")
+            d.text((panel.width-490,panel.height-55),"左:対象 右:基準 B:切替 C:解除 T:詳細",font=font,fill="white")
+            d.text((panel.width-490,panel.height-30),"X/D/G:表示 S:保存 A/M:AF [ ]:焦点 Q:終了",font=font,fill="white")
             display=cv2.cvtColor(np.asarray(panel),cv2.COLOR_RGB2BGR)
             scale=min(1.,1400/display.shape[1],900/display.shape[0])
             shown=cv2.resize(display,None,fx=scale,fy=scale)
             h,w=frame.shape[:2]
             preview_scale=min(1.,1400/w)
             mouse["context"]=(report,(shown.shape[1],shown.shape[0]),panel.size,
-                (round(w*preview_scale),round(h*preview_scale)),(w,h))
+                preview_size,(w,h))
             cv2.imshow("ArUco monitor",shown)
             key=cv2.waitKey(1)&255
             if key in (27,ord("q")):
@@ -281,6 +272,8 @@ def main():
                 angles=not angles
             if key==ord("c"):
                 target=None
+            if key==ord("t"):
+                detail=not detail
             if live and key==ord("a"):
                 focus_result=source.focus(auto=True)
             if live and key in (ord("m"),ord("["),ord("]")) and focus is not None:

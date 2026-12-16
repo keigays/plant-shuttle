@@ -7,7 +7,7 @@ import time
 import numpy as np
 from .aruco_monitor import analyze, render
 from .aruco_monitor_view import select_base, rebase, draw_topdown, write_csv
-from .aruco_monitor_overlay import draw_overlay, pick_group, display_to_image
+from .aruco_monitor_overlay import draw_overlay, pick_group, display_to_image, pick_display_group
 from .aruco_monitor_dashboard import compose
 from .calibration import load_legacy_intrinsics
 from .markers import PoseLimits
@@ -179,6 +179,7 @@ def main():
     base=args.base
     advance=False
     target=None
+    auto_target=True
     axes=distances=angles=True
     detail=False
     mouse={"hit":None,"context":None}
@@ -188,9 +189,8 @@ def main():
         ctx=mouse["context"]
         if ctx is None:
             return
-        old_report,display_size,panel_size,preview_size,image_size=ctx
-        uv=display_to_image(x,y,display_size,panel_size,preview_size,image_size)
-        hit=pick_group(old_report,uv) if uv is not None else None
+        old_report,display_size,panel_size,preview_size,image_size,regions=ctx
+        hit=pick_display_group(old_report,x,y,display_size,panel_size,preview_size,image_size,regions)
         if hit is not None:
             mouse["hit"]=(event,hit)
     font=ImageFont.truetype(str(args.font),18)
@@ -234,7 +234,12 @@ def main():
                     base=hit
                 else:
                     target=hit
+                    auto_target=False
             rebase(report,base)
+            if auto_target and len(report["relative"])==1:
+                target=next(iter(report["relative"]))
+            elif auto_target:
+                target=None
             report["selected_target"]=target
             report["selected_measurement"]=report["relative"].get(target)
             report["overlay_flags"]={"axes":axes,"distances":distances,"angles":angles}
@@ -248,7 +253,8 @@ def main():
             marked=draw_overlay(frame,report,calibration if allowed else None,
                 target=target,axes=axes,distances=distances,angles=angles,
                 axis_mm=args.axis_mm,labels=False)
-            panel,preview_size=compose(marked,report,args.font,geometry=geometry,detail=detail)
+            regions=[]
+            panel,preview_size=compose(marked,report,args.font,geometry=geometry,detail=detail,hit_regions=regions)
             d=ImageDraw.Draw(panel)
             fps=report["observed_loop_fps"]
             d.text((12,panel.height-30),
@@ -262,7 +268,7 @@ def main():
             h,w=frame.shape[:2]
             preview_scale=min(1.,1400/w)
             mouse["context"]=(report,(shown.shape[1],shown.shape[0]),panel.size,
-                preview_size,(w,h))
+                preview_size,(w,h),regions)
             cv2.imshow("ArUco monitor",shown)
             key=cv2.waitKey(30 if args.synthetic else 1)&255
             if key in (27,ord("q")):
@@ -281,6 +287,7 @@ def main():
                 angles=not angles
             if key==ord("c"):
                 target=None
+                auto_target=False
             if key==ord("t"):
                 detail=not detail
             if live and key==ord("a"):

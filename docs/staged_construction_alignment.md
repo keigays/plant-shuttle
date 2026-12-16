@@ -20,10 +20,10 @@
 
 | ステップ | 手順書の内容 | 既存の実装・文書 | 状態 | 不足 |
 |---|---|---|---|---|
-| C0 共通関数 | frames.py（make_T、inv_T、apply、apply_dir、rot_z、average_T、fit_rigid、T_from_pose2d、pose2d_from_T、wrap、pose_error）と test_frames.py | vision/transforms.py（apply、inverse、compose、camera_to_arm、platform_point_to_arm）、vision/models.py RigidTransform（直交性・行列式の検証）、vision/calibration.py fit_arm_board（Kabsch）、aruco_monitor_demo.rot_z | 部分 | apply_dir、average_T、2次元姿勢の相互変換、wrap、pose_error、turn_about、fit_circle_xy。設計書7.1の数値例の試験 |
+| C0 共通関数 | frames.py（make_T、inv_T、apply、apply_dir、rot_z、average_T、fit_rigid、T_from_pose2d、pose2d_from_T、wrap、pose_error）と test_frames.py | vision/transforms.py（apply、inverse、compose、camera_to_arm、platform_point_to_arm）、vision/models.py RigidTransform（直交性・行列式の検証）、vision/calibration.py fit_arm_board（Kabsch）、aruco_monitor_demo.rot_z | あり（2026-12-16 vision/frames.py、tests/test_frames.py 15件） | pose_error と設計書7.5③・7.6の取り決め（最新版の設計書の確認待ち、D2）。新規コードの記号は D3 の対応表に従う |
 | C0 取り決め | パレット座標、番号表、ファイル形式、AGV指令・返事、通信 | agv_interface_proposal.md（案）、environment_calibration_design.md（案）、ArUco共通検証ツール | 部分 | §4のとおり、未決定と相違あり |
-| C1 カメラ校正 | 20枚程度、calib_run.py。RMS 0.5px以下、fx・fyの差0.5%以内、100mm遠ざけ100±2mm | calibration/calibrate_camera.py（旧。1280×720、出力先が固定）、vision/calibration.py load_legacy_intrinsics、vision/aruco_calibration_record.py（条件が一致する保存画像から計算して記録）、aruco_real_device_test_procedure.md | 部分 | ChArUco未対応、fx・fy差の自動判定、100mm遠ざけ試験の計算手段、ファイル名 camera_<ステーション>.npz |
-| C2 マーカーの姿勢 | T_cam_pallet、T_cam_agv。繰り返し・平行移動・回転・一部隠れ | vision/markers.py（IPPE、曖昧解の拒否）、aruco_monitor_core.estimate_group、ArUco共通検証ツール | あり（実測なし） | 実測（集計は step_evaluation c2 を追加） |
+| C1 カメラ校正 | 20枚程度、calib_run.py。RMS 0.5px以下、fx・fyの差0.5%以内、100mm遠ざけ100±2mm | calibration/calibrate_camera.py（旧。1280×720、出力先が固定）、vision/calibration.py load_legacy_intrinsics、vision/aruco_calibration_record.py（条件が一致する保存画像から計算して記録）、aruco_real_device_test_procedure.md | 判定・計算あり（vision/step_evaluation.py c1、実測なし） | ChArUco未対応、ファイル名 camera_<ステーション>.npz、判定値の定義の確定（要確認） |
+| C2 マーカーの姿勢 | T_cam_pallet、T_cam_agv。繰り返し・平行移動・回転・一部隠れ | vision/markers.py（IPPE、曖昧解の拒否）、aruco_monitor_core.estimate_group、ArUco共通検証ツール | あり（集計は vision/step_evaluation.py c2、実測なし） | 実測、「ばらつき」等の定義の確定（未確定） |
 | P1 ステーション座標B | 基準マーカー→T_s_cam（10枚平均）、station_B.npz、カメラのずれ警告 | アーム固定ボードT_C_Mの推定案（environment_calibration_design.md）、calibration_store.py（候補保存） | 部分 | 10枚平均、station_B.npz形式、保存値との比較による警告 |
 | P2 花の位置（1枚） | 視線と平面z0の交点、±5mm | calibration.normalized_ray（歪み補正）、detection.FlowerDetector、認識診断一式 | 部分 | 平面との交点の関数 |
 | P3 三角測量 | 手で4〜6枚、最小二乗、再投影誤差で除外、めしべ中心 | triangulation.reconstruct（2視点の最近点）、association、identity、vision_manager、めしべ注釈（PR29） | 部分 | n枚の最小二乗、除外処理、めしべ中心の検出 |
@@ -37,10 +37,10 @@
 
 | C2の試験 | 合格基準 | ツールでできること | 不足 |
 |---|---|---|---|
-| 繰り返し（静止10回） | 位置0.5mm以内、向き0.2°以内 | 1回ごとにS保存。JSONにT_cam_board、CSVに基準セットからの相対値 | 10回分のばらつきを計算する集計 |
-| 平行移動（100mm） | 100±2mm | 移動前後の保存の差（相対XYZの差） | 2回の保存の差を計算する集計 |
-| 回転（90°） | 90±0.5° | 相対回転角（上から見て反時計回りが正。符号は試験済み） | 前後の差の集計 |
-| 一部が隠れたとき | 2枚以上で同じ精度 | 2枚以上見えれば推定、1枚は拒否。見えた枚数を記録 | 隠した場合とすべて見える場合の比較集計 |
+| 繰り返し（静止10回） | 位置0.5mm以内、向き0.2°以内 | 1回ごとにS保存。JSONにT_cam_board、CSVに基準セットからの相対値 | 集計済み（c2の系列統計）。ばらつきの定義は未確定のため候補ごとに計算上の比較を出す |
+| 平行移動（100mm） | 100±2mm | 移動前後の保存の差（相対XYZの差） | 集計済み（--compare translation、3次元と水平面内） |
+| 回転（90°） | 90±0.5° | 相対回転角（上から見て反時計回りが正。符号は試験済み） | 集計済み（--compare rotation、yawと3次元の回転角） |
+| 一部が隠れたとき | 2枚以上で同じ精度 | 2枚以上見えれば推定、1枚は拒否。見えた枚数を記録 | 値の比較のみ（--compare occlusion）。「同じ精度」の比べ方が未確定のため判定しない |
 
 - 測り方：動かない基準（ステーションの基準マーカー station_A/B/C、ID 200〜203／204〜207／208〜211）を基準セットにすると、相対値で比べられる。手順書のT_cam_palletそのもので比べる場合は、JSONのT_cam_boardを使う。どちらで判定するかは人が決める。
 - 推定方法の違い：設計書6.2は solvePnP（通常の方式）、既存はIPPEの2解を比べて曖昧なら拒否する方式。目的は同じだが、既存のほうが受け入れ条件が厳しい（拒否が増える可能性）。
@@ -123,6 +123,7 @@
 | 6 | P3 | n枚の三角測量、再投影誤差による除外、めしべ中心の検出候補 | 手で4〜6枚、高さ3段階、移動量3段階、角度2〜3段階 | カメラの見下ろす角度 |
 | 7 | P4 | 届く範囲の表、カメラ方向から近づく経路、点合わせの残差判定（既存Kabschを利用） | 点合わせ6点以上、10回接触、届かない花、手で回した後 | **アーム実機の安全ゲート（Q01：PCに依存しない現場停止手段）の解除と、実機動作の許可** |
 
+- 進捗（2026-12-16、無接続のみ）：順1は vision/frames.py（pose_error と7.6の数値例はD2で保留）、順2は step_evaluation c1（RMS・fx/fy差・100mm遠ざけ。camera_<ステーション>.npz の名前付けは未着手）、順3は step_evaluation c2（系列統計・平行移動・回転・隠れ比較、付録2形式の下書き出力）。いずれも実測は未実施。使い方は aruco_real_device_test_procedure.md §10。
 - 日付：システムの完成目標は2027年2月上旬、アイデアアワードの発表は2月下旬の予定（正確な開催日は未確認、2026-12-16ユーザー回答）。各ステップの日付は roadmap.md の計画案に沿って、実測の結果を見て決める。
 - 最大の阻害要因：P4はアームの実機動作を伴う。AGENTS.md の安全ゲート（Q01）が解除されるまで、P4の実測には進めない。C0〜P3はアームなしで進められる。
 - 既存の優先度との関係：手順書のP1〜P4は feature_priority.md の P01〜P04・P07・P08 に、A・Iは P10・P11 に当たる。MUSTの削除や安全条件の緩和はしない。

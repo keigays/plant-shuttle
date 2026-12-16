@@ -164,6 +164,25 @@ def metric_gate(*, mode, metric, expected_resolution, meta, focus_result=None,
     return {"allowed": allowed, "status": status, "reasons": reasons}
 
 
+def write_new_files(files):
+    """Write {path: bytes} only if none exist; remove this call's files on failure."""
+    paths = {Path(p): data for p, data in files.items()}
+    for p in paths:
+        if p.exists():
+            raise FileExistsError(p.name)
+    created = []
+    try:
+        for p, data in paths.items():
+            with open(p, "xb") as f:
+                created.append(p)
+                f.write(data)
+    except BaseException:
+        for p in created:
+            p.unlink(missing_ok=True)
+        raise
+    return list(paths)
+
+
 def save_snapshot(folder, frame, preview, report):
     """Write raw/preview/JSON/CSV into a temporary folder, then rename.
 

@@ -55,7 +55,7 @@ python -m vision.aruco_calibration_record --captures my_test_images/calib4k_01 -
 - 出力NPZは既存と同じ形式。条件記録JSONは NPZ の SHA256、識別名、解像度、取得条件、使用画像、画像ごとの誤差を持つ。
 - 既存ファイルがあれば書き込まずに止まる。
 - 記録する：使用枚数、RMS、ボードが見つからなかった画像、出力ファイルのSHA256。
-- **C1の合格判定**（§9）：`--max-rms 0.5` を使う。fx と fy の差（0.5%以内）は出力NPZの camera_matrix から計算する（自動判定は未実装）。100mm遠ざけ試験の計算手段は未実装（alignment §6 の順2）。
+- **C1の合格判定**（§9）：`--max-rms 0.5` を使う。fx と fy の差（0.5%以内）と100mm遠ざけ試験は `vision.step_evaluation c1` で計算する（§10）。
 - 参考：既存の `camera_params.npz`（1280×720）は RMS 0.596 px で、C1の基準（0.5 px以下）を満たさない。fx 1035.37、fy 1034.57 で差は約0.08%（基準内）。既存ファイルは変更しない。
 
 ## 5. 段階D：静止配置での実寸検証 ※要許可（AGV・アームは動かさない）
@@ -68,7 +68,7 @@ python -m vision.aruco_monitor_live --camera <番号> --live-approved --fourcc M
 4. 各配置で S を押し、`measurements.csv` の x/y/z、方向角、相対回転角を実測値と比べる。同じ配置で5回以上保存してばらつきも記録する。
 5. 回転方向の確認：パレットを上から見て反時計回りに回したとき、相対回転角が正になること。
 6. 中止条件：「ID重複」の表示、焦点の読取値の変化、「推定不可」の多発、映像の途切れ。
-7. **C2の合格判定**は §9 の4試験で行う（上の3配置は補助の確認）。動かない基準セット（ステーションの基準マーカー、例：station_B＝ID 204〜207）を `--base` にし、パレットの相対値で比べる。または JSON の T_cam_board で比べる。どちらを使ったかを記録用紙に書く。10回分のばらつきや前後の差の計算は手作業（集計の道具は未実装、alignment §6 の順3）。
+7. **C2の合格判定**は §9 の4試験で行う（上の3配置は補助の確認）。動かない基準セット（ステーションの基準マーカー、例：station_B＝ID 204〜207）を `--base` にし、パレットの相対値で比べる。または JSON の T_cam_board で比べる。どちらを使ったかを記録用紙に書く。10回分のばらつきや前後の差は `vision.step_evaluation c2` で集計する（§10）。1回の試験ごとに保存先フォルダを分ける（例：repeat、move_before、move_after）。
 8. AGVの車体マーカーは1台3枚（220〜249を3枚ずつ、alignment D1で決定済み）。AGVは電源を切って手で置き、パレットと同じ4試験を行う。
 
 ## 6. 段階E：角の補正方式の比較（カメラ不要）
@@ -92,12 +92,25 @@ test_results.md に、日付、HEAD、環境、段階、許可した人、カメ
 | ステップ | 試験 | 合格基準（手順書） | 本手順での実施 | 計算・判定の手段 |
 |---|---|---|---|---|
 | C1 | 再投影誤差 | 0.5 px以下 | 段階B・C | aruco_calibration_record の `--max-rms 0.5` |
-| C1 | fx と fy の差 | 0.5%以内 | 段階C | NPZから手計算（自動判定は未実装） |
-| C1 | ボードを100mm遠ざける | 100 ± 2 mm | 段階Bの後に追加撮影（同じ条件） | 未実装（ボード姿勢の差を出す道具が必要） |
-| C2 | 繰り返し（静止10回） | 位置0.5 mm以内、向き0.2°以内 | 段階D：同じ配置でSを10回 | CSV・JSONから手計算 |
-| C2 | 平行移動100mm | 100 ± 2 mm | 段階D：定規に沿って動かし前後でS | 前後の相対XYZの差を手計算 |
-| C2 | 回転90° | 90 ± 0.5° | 段階D：直角定規で回し前後でS | 相対回転角の差を手計算 |
-| C2 | 一部が隠れたとき | 2枚以上で上と同じ精度 | 段階D：1枚ずつ隠して上の3試験 | 見えた枚数は CSV の marker_count |
+| C1 | fx と fy の差 | 0.5%以内 | 段階C | step_evaluation c1（｜fx−fy｜÷平均） |
+| C1 | ボードを100mm遠ざける | 100 ± 2 mm | 段階Bの後に、遠ざける前と後をSで1枚ずつ（同じ条件） | step_evaluation c1 --near --far（ボード姿勢の差） |
+| C2 | 繰り返し（静止10回） | 位置0.5 mm以内、向き0.2°以内 | 段階D：同じ配置でSを10回 | step_evaluation c2（各系列の統計） |
+| C2 | 平行移動100mm | 100 ± 2 mm | 段階D：定規に沿って動かし前後でS | step_evaluation c2 --compare translation |
+| C2 | 回転90° | 90 ± 0.5° | 段階D：直角定規で回し前後でS | step_evaluation c2 --compare rotation |
+| C2 | 一部が隠れたとき | 2枚以上で上と同じ精度 | 段階D：1枚ずつ隠して上の3試験 | step_evaluation c2 --compare occlusion（値のみ、判定なし） |
 
 - 結果は step_record_template.md の C1・C2 の節を写して記入し、docs/step_records/ に保存する。
 - 79件の無接続試験の成功は、これらの合格を意味しない（alignment §3）。
+
+## 10. C1・C2の計算と集計（カメラ不要）
+保存済みのファイルだけを読む。出力は新しいファイルだけで、同じ名前があれば何も書かずに止まる。
+```
+python -m vision.step_evaluation c1 --calibration my_test_images/calib4k_01.npz --near my_test_images/c1_move/<遠ざける前> --far my_test_images/c1_move/<遠ざけた後> --inner-corners 9 6 --square-mm <実測値> --output-prefix my_test_images/c1_eval_01
+python -m vision.step_evaluation c2 --target pallet_1 --base station_B --series repeat my_test_images/c2/repeat --series move_before my_test_images/c2/move_before --series move_after my_test_images/c2/move_after --compare translation move_before move_after --output-prefix my_test_images/c2_eval_01
+```
+- 出力：`<名前>.json`（全部の値）、`<名前>_checks.csv`（判定に使える値の一覧）、`<名前>_samples.csv`（C2、1回ごとの値と除外理由）、`<名前>_record.md`（付録2の形の下書き）。下書きを docs/step_records/ へ写して、合否を人が記入する。
+- C1：RMS（全体と画像ごとの平均）、fx・fyの差、100mm遠ざけ（3次元の移動量・奥行きの差・ボード法線方向の移動量。遠ざける間にボードが傾いた角度も出す）。--near と --far は条件記録の照合と同じく、取得条件が一致し手動焦点の要求が成功した保存だけを受け付ける。
+- C2：系列ごとに平均・標準偏差（n−1で割る）・最小・最大・範囲・平均からの最大偏差（軸ごとと3次元）、向き（yawの円平均と偏差、平均姿勢からの3次元角度）、マーカー枚数。2系列の比較で、平均位置の差（3次元・水平面内・高さ）と回転の差（yaw、反時計回りが正。3次元の回転角）。
+- 使わない保存は理由つきで除外して一覧に出す：計測ゲート不許可、対象・基準の未検出、推定不可、姿勢の版の不一致。校正・配置・角の補正方式・昇降状態・解像度が混ざっている場合と、取得条件が違う場合は計算しない。
+- 判定の扱い：数値は手順書の値。ただし「ばらつき」の定義（標準偏差か、最大偏差か、範囲か）、移動量を3次元で見るか水平面で見るか、回転をyawで見るか3次元で見るか、「同じ精度」の比べ方は手順書に書かれていない。そのため、考えられる定義ごとに「基準内（計算上）／基準外（計算上）」を出し、解釈欄に「未確定」または「要確認」と書く。正式な合否（formal_result）は常に空で、人が記入する。定義を決めたら decisions.md に記録する。
+- 手順書の繰り返し回数は10回。保存数が10未満でも計算はするので、記録用紙で回数を確認する。

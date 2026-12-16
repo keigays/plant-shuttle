@@ -35,11 +35,8 @@ def _numeric(a, shape):
     return a
 
 
-def load_legacy_intrinsics(path, *, camera_id, calibration_id, expected_resolution, max_rms_px):
-    """Read explicit NPZ path; supplied identity is a declaration, not proof."""
-    limit = positive(max_rms_px)
-    data = Path(path).read_bytes()
-    digest = hashlib.sha256(data).hexdigest()
+def read_legacy_npz(data):
+    """Validated (K, dist(5), (w, h), rms, extras) from legacy NPZ bytes; no limits applied."""
     with np.load(io.BytesIO(data), allow_pickle=False) as z:
         k = _numeric(z["camera_matrix"], (3, 3))
         d = z["dist_coeffs"]
@@ -53,16 +50,28 @@ def load_legacy_intrinsics(path, *, camera_id, calibration_id, expected_resoluti
                 raise ValueError("integer resolution required")
             dims.append(int(v))
         rms = float(_numeric(z["rms"], ()))
-        if tuple(dims) != tuple(expected_resolution):
-            raise ValueError("resolution mismatch")
-        if not (0 <= rms <= limit):
-            raise ValueError("RMS limit exceeded")
-        if (k[0,1] != 0 or k[1,0] != 0 or
-                tuple(k[2]) != (0,0,1)):
-            raise ValueError("unsupported camera matrix")
-        i = CameraIntrinsics(camera_id, calibration_id, tuple(dims),
-                             float(k[0,0]), float(k[1,1]), float(k[0,2]), float(k[1,2]))
-        return IntrinsicCalibration(i, tuple(float(v) for v in d), rms, digest)
+        extras = {}
+        if "mean_reprojection_error" in z.files:
+            extras["mean_reprojection_error"] = float(_numeric(z["mean_reprojection_error"], ()))
+    if (k[0,1] != 0 or k[1,0] != 0 or
+            tuple(k[2]) != (0,0,1)):
+        raise ValueError("unsupported camera matrix")
+    return k, d, tuple(dims), rms, extras
+
+
+def load_legacy_intrinsics(path, *, camera_id, calibration_id, expected_resolution, max_rms_px):
+    """Read explicit NPZ path; supplied identity is a declaration, not proof."""
+    limit = positive(max_rms_px)
+    data = Path(path).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    k, d, dims, rms, _ = read_legacy_npz(data)
+    if tuple(dims) != tuple(expected_resolution):
+        raise ValueError("resolution mismatch")
+    if not (0 <= rms <= limit):
+        raise ValueError("RMS limit exceeded")
+    i = CameraIntrinsics(camera_id, calibration_id, tuple(dims),
+                         float(k[0,0]), float(k[1,1]), float(k[0,2]), float(k[1,2]))
+    return IntrinsicCalibration(i, tuple(float(v) for v in d), rms, digest)
 
 
 def normalized_ray(calibration, uv_px, *, max_roundtrip_error_px):
@@ -113,12 +122,17 @@ def _pairs(pairs, minimum):
     return pairs
 
 
-def fit_arm_board(pairs, *, calibration_id, max_fit_error_mm):
-    """Kabsch fit T_B_M from previously measured points, never moves arm."""
-    pairs = _pairs(pairs, 3)
-    limit = positive(max_fit_error_mm)
-    a,b = (np.array([getattr(p,attr) for p in pairs],dtype=np.float64)
-           for attr in ("source_mm","target_mm"))
+def kabsch(a, b):
+    """Proper rigid fit b ~= R a + t (N x 3 each). Shared with frames.fit_rigid.
+
+    Collinear points are rejected; a planar normal-sign flip is corrected, but
+    full-rank reflected correspondences are rejected rather than mirrored.
+    """
+    a,b = np.asarray(a,dtype=np.float64),np.asarray(b,dtype=np.float64)
+    if a.ndim != 2 or a.shape != b.shape or a.shape[1] != 3 or len(a) < 3:
+        raise ValueError("expected matching N x 3 points, N >= 3")
+    if not (np.isfinite(a).all() and np.isfinite(b).all()):
+        raise ValueError("non-finite points")
     ac,bc = a-a.mean(0),b-b.mean(0)
     if min(np.linalg.matrix_rank(ac),np.linalg.matrix_rank(bc)) < 2:
         raise ValueError("collinear calibration points")
@@ -131,7 +145,16 @@ def fit_arm_board(pairs, *, calibration_id, max_fit_error_mm):
             raise ValueError("reflected correspondences")
         vt[-1] *= -1
         r = vt.T @ u.T
-    t = b.mean(0)-r@a.mean(0)
+    return r, b.mean(0)-r@a.mean(0)
+
+
+def fit_arm_board(pairs, *, calibration_id, max_fit_error_mm):
+    """Kabsch fit T_B_M from previously measured points, never moves arm."""
+    pairs = _pairs(pairs, 3)
+    limit = positive(max_fit_error_mm)
+    a,b = (np.array([getattr(p,attr) for p in pairs],dtype=np.float64)
+           for attr in ("source_mm","target_mm"))
+    r,t = kabsch(a,b)
     m = np.eye(4)
     m[:3,:3],m[:3,3] = r,t
     tf = RigidTransform("M","B",m.tolist(),calibration_id,"measured-point-fit")

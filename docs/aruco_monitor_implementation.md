@@ -65,3 +65,11 @@ python -m unittest discover -s tests -p test_aruco_monitor.py -v
 - No.11 ID重複：解析経路で姿勢・相対値を出さない試験を追加。No.12 FOURCC指定を手順書とヘルプに記載。No.13 相対計算で校正版名を保持し混在を拒否。No.14 未使用import削除。
 - 試験追加：rotation 7件、records 15件、states 12件（計34件）。手順書 docs/aruco_real_device_test_procedure.md。
 - 未確認：GUI実操作（新表示・Rキー・保存失敗表示）、実カメラでの値、先生の設計書との照合、実物の精度、許容差。
+
+## 2026-12-16 C0共通関数とC1/C2の判定・集計（先生の手順書対応、無接続）
+- vision/frames.py：設計書8.1〜8.5の形の共通関数（check_T、make_T、inv_T、apply、apply_dir、rot_z、turn_about、average_T、fit_rigid、fit_circle_xy、wrap、T_from_pose2d、pose2d_from_T、rotation_angle、to_rigid/from_rigid）。fit_rigid は vision/calibration.py から切り出した kabsch を再利用（fit_arm_board も同じ関数を使う）。pose_error は D2 により未実装。記号は D3（新規は a、s_B、cam、pallet、agv。既存の RigidTransform の記号は境界で変換）。
+- vision/step_evaluation.py：c1（NPZの品質、保存画像2枚から100mm遠ざけ）、c2（保存の系列統計と2系列比較）。既存の read_legacy_npz（load_legacy_intrinsics から切り出し）、aruco_calibration_record の load_consistent・board_points・read_gray・find_chessboard、aruco_monitor_core の relative・measurements、frames の average_T・rotation_angle・wrap を再利用し、同じ計算を重複実装しない。
+- 判定の形：judge() が手順書の数値と比べた「計算上の比較」だけを返す。解釈が手順書にない項目は候補の定義ごとに出し、interpretation を「未確定」「要確認」、formal_result を常に null とする。
+- 出力：aruco_monitor_record.write_new_files（すべて新規で書くか、何も残さない）で JSON・判定CSV・系列CSV・付録2形式の下書きMD。ローカルの絶対パスは書かない（フォルダ名・ファイル名・SHA256のみ）。
+- 試験：tests/test_frames.py 15件、tests/test_step_evaluation.py 22件（合成チェスボード、合成のsnapshot report、除外理由、来歴・取得条件の混在、yawの±180°跨ぎ、回転の符号、NaN時に何も書かない、既存出力を上書きしない、CLI）。
+- 未確認：実画像での値、判定値の定義（人が決める）、camera_<ステーション>.npz の名前付け、設計書7.5③・7.6・8.6。

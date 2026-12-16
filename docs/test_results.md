@@ -362,3 +362,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-16 独立レビュー指摘対応後の一括回帰（AI実行）
 Claude Codeが実行。環境 C:\…\anaconda3\envs\plant-shuttle\python.exe（sys.executable確認、Python 3.14.10）。対象：基準 c6416ec に指摘対応の変更を加えた作業ツリー（このあと同内容を1コミットにまとめる。コミット後の再実行はしていない）。コマンド python -m unittest discover -s tests -p "test_aruco_monitor*.py"、79/79 OK、1.248秒（既存45件＝前回41件＋未実行だった選択試験4件、新規34件）。開発中の途中実行：既存45件で合成デモの型エラー3件（NumPy値をCameraIntrinsicsへ渡した）→修正後OK、states試験1件は provenance の誤りと高さ符号の期待値の誤り（試験側）→修正後OK。カメラ・GUI窓を開く試験はなし（FakeCapture・合成画像・一時フォルダのみ）。追加の確認：合成デモ（yaw 30度）のPNG/JSON/CSV出力と、保存画像の --compare-refinement の出力をスクラッチ領域で確認（相対回転角 +29.92度、4方式とも7枚検出、補正なしとの角の差 最大0.71〜1.64px）。GUI実操作・実カメラ・実物精度は未確認。
+
+
+## 2026-12-16 C0共通関数・C1/C2判定と集計の追加後の回帰（AI実行）
+Claude Codeが実行。環境 C:\…\anaconda3\envs\plant-shuttle\python.exe（sys.executable確認、Python 3.14.10）。対象：857dd1e に今回の変更を加えた作業ツリー（このあと1コミットにまとめる。コミット後の再実行はしていない）。コマンド python -m unittest に tests/test_aruco_monitor*.py、test_frames.py、test_step_evaluation.py、test_vision_*.py の20モジュールを指定、213/213 OK、9.06秒（ArUco 79、frames 15（新規）、step_evaluation 22（新規）、既存vision 97）。vision/calibration.py の切り出し（kabsch、read_legacy_npz）の影響範囲として test_vision_* を含めた。アーム・AGV・安全系の試験は変更の影響範囲外のため実行していない。カメラ・GUI窓・機器接続なし（合成画像・一時フォルダ・合成のsnapshot reportのみ）。実画像・実物でのC1/C2は未実施で、この結果は手順書の合格を意味しない。

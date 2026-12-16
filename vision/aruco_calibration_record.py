@@ -44,17 +44,10 @@ def collect_snapshots(root):
     return folders
 
 
-def calibrate_snapshots(folders, *, inner_corners, square_mm, min_images):
-    """Return (npz bytes, summary). Raises when conditions differ between images."""
-    import cv2
-    cols, rows = inner_corners
-    if cols < 2 or rows < 2 or not square_mm > 0 or min_images < 3:
-        raise ValueError("invalid board or image count")
-    objp = np.zeros((cols * rows, 3), np.float32)
-    objp[:, :2] = np.mgrid[0:cols, 0:rows].T.reshape(-1, 2) * square_mm
+def load_consistent(folders):
+    """[(folder, report, conditions)] with identical fixed-focus live conditions."""
     conditions = None
-    obj, img, used, rejected = [], [], [], []
-    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
+    out = []
     for folder in folders:
         report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
         cond = snapshot_conditions(report)
@@ -63,15 +56,56 @@ def calibrate_snapshots(folders, *, inner_corners, square_mm, min_images):
         elif cond != conditions:
             diff = sorted(k for k in cond if cond[k] != conditions[k])
             raise ValueError(f"capture conditions differ in {folder.name}: {diff}")
-        image = cv2.imdecode(np.frombuffer((folder / "raw.png").read_bytes(), np.uint8),
-                             cv2.IMREAD_GRAYSCALE)
-        if image is None or [image.shape[1], image.shape[0]] != cond["actual_resolution"]:
-            raise ValueError(f"raw image does not match report: {folder.name}")
-        found, corners = cv2.findChessboardCorners(image, (cols, rows))
-        if not found:
+        out.append((folder, report, cond))
+    return out
+
+
+def board_points(inner_corners, square_mm):
+    cols, rows = inner_corners
+    if cols < 2 or rows < 2 or not square_mm > 0:
+        raise ValueError("invalid board")
+    objp = np.zeros((cols * rows, 3), np.float32)
+    objp[:, :2] = np.mgrid[0:cols, 0:rows].T.reshape(-1, 2) * square_mm
+    return objp
+
+
+def read_gray(folder, resolution):
+    import cv2
+    image = cv2.imdecode(np.frombuffer((folder / "raw.png").read_bytes(), np.uint8),
+                         cv2.IMREAD_GRAYSCALE)
+    if image is None or [image.shape[1], image.shape[0]] != list(resolution):
+        raise ValueError(f"raw image does not match report: {folder.name}")
+    return image
+
+
+def find_chessboard(image, inner_corners):
+    """Sub-pixel inner corners, or None when the board is not found."""
+    import cv2
+    found, corners = cv2.findChessboardCorners(image, tuple(inner_corners))
+    if not found:
+        return None
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
+    return cv2.cornerSubPix(image, corners, (11, 11), (-1, -1), criteria)
+
+
+def calibrate_snapshots(folders, *, inner_corners, square_mm, min_images):
+    """Return (npz bytes, summary). Raises when conditions differ between images."""
+    import cv2
+    if min_images < 3:
+        raise ValueError("invalid board or image count")
+    objp = board_points(inner_corners, square_mm)
+    cols, rows = inner_corners
+    obj, img, used, rejected = [], [], [], []
+    loaded = load_consistent(folders)
+    if not loaded:
+        raise ValueError("no snapshots")
+    conditions = loaded[0][2]
+    for folder, _, cond in loaded:
+        image = read_gray(folder, cond["actual_resolution"])
+        corners = find_chessboard(image, (cols, rows))
+        if corners is None:
             rejected.append(folder.name)
             continue
-        corners = cv2.cornerSubPix(image, corners, (11, 11), (-1, -1), criteria)
         obj.append(objp)
         img.append(corners)
         used.append(folder.name)

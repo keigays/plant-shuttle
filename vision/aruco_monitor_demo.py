@@ -9,6 +9,7 @@ from .aruco_monitor import analyze, render
 from .aruco_monitor_view import rebase, draw_topdown, write_csv
 from .aruco_monitor_overlay import draw_overlay
 from .aruco_monitor_live import save_snapshot
+from .aruco_monitor_dashboard import compose
 
 
 def scene():
@@ -61,14 +62,9 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     args=p.parse_args()
     image,cal,report=evaluate()
-    font=ImageFont.truetype(str(args.font),18)
-    marked=draw_overlay(image,report,cal)
-    preview=render(marked,report,args.font)
-    top=draw_topdown(report,font)
-    panel=Image.new("RGB",(preview.width+top.width,max(preview.height,top.height)+40),"#20262c")
-    panel.paste(preview,(0,0))
-    panel.paste(top,(preview.width,0))
-    ImageDraw.Draw(panel).text((10,panel.height-30),"合成データ専用・実測結果ではありません",font=font,fill="white")
+    _,_,geometry,_=scene()
+    marked=draw_overlay(image,report,cal,axis_mm=80.,labels=False)
+    panel,_=compose(marked,report,args.font,geometry=geometry)
     save_snapshot(args.output,image,panel,report)
     write_csv(args.output/"measurements.csv",report)
 

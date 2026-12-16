@@ -96,24 +96,26 @@ def topdown(report,geometry,font,size=(500,350)):
     allp=list(points.values())+[p for poly in polygons.values() for p in poly]
     xmin,xmax=min(p[0] for p in allp),max(p[0] for p in allp)
     ymin,ymax=min(p[1] for p in allp),max(p[1] for p in allp)
-    scale=min((w-100)/max(100,xmax-xmin),(h-100)/max(100,ymax-ymin))
+    scale=min((w-130)/max(100,xmax-xmin),(h-125)/max(100,ymax-ymin))
     mx,my=(xmin+xmax)/2,(ymin+ymax)/2
     def pos(p):
-        return w/2+(p[0]-mx)*scale,h/2-(p[1]-my)*scale
+        return w/2+15+(p[0]-mx)*scale,(h-25)/2-(p[1]-my)*scale
     step=grid_step(1/scale)
-    lo,hi=pos((xmin,ymin)),pos((xmax,ymax))
     for i in range(math.floor(xmin/step),math.ceil(xmax/step)+1):
         x=pos((i*step,0))[0]
-        if 10<x<w-10:
-            d.line((x,35,x,h-32),fill="#414b58")
-            d.text((x+2,h-30),str(round(i*step,2)),font=font,fill="#aab4c0")
+        if 48<x<w-24:
+            d.line((x,35,x,h-65),fill="#414b58")
+            d.text((x,h-61),f"{i*step:g}",font=font,fill="#aab4c0",anchor="mt")
     for i in range(math.floor(ymin/step),math.ceil(ymax/step)+1):
         y=pos((0,i*step))[1]
-        if 35<y<h-32:
-            d.line((10,y,w-10,y),fill="#414b58")
+        if 35<y<h-65:
+            d.line((48,y,w-24,y),fill="#414b58")
+            d.text((44,y),f"{i*step:g}",font=font,fill="#aab4c0",anchor="rm")
     ox,oy=pos((0,0))
-    d.line((10,oy,w-10,oy),fill=COLORS["x"],width=1)
-    d.line((ox,35,ox,h-32),fill=COLORS["y"],width=1)
+    d.line((48,oy,w-24,oy),fill=COLORS["x"],width=1)
+    d.line((ox,35,ox,h-65),fill=COLORS["y"],width=1)
+    d.text((w-22,oy),"X",font=font,fill=COLORS["x"])
+    d.text((ox+5,32),"Y",font=font,fill=COLORS["y"])
     for (name,i),poly in polygons.items():
         pts=[pos(p) for p in poly]
         d.polygon(pts,fill="#414d59",outline="#a9c9df")
@@ -128,7 +130,7 @@ def topdown(report,geometry,font,size=(500,350)):
                 d.line((x,y,x+28*math.cos(yaw),y-28*math.sin(yaw)),fill=COLORS["yaw"],width=3)
         d.ellipse((x-4,y-4,x+4,y+4),fill="white")
         d.text((min(x+6,w-125),max(35,y-22)),display_name(name),font=font,fill="white")
-    d.text((12,h-25),f"グリッド {step:g} mm / 登録マーカー配置",font=font,fill="white")
+    d.text((12,h-26),f"グリッド {step:g} mm / 登録マーカー配置",font=font,fill="white")
     return im
 
 
@@ -143,13 +145,17 @@ def compose(image,report,font_path,*,geometry=None,detail=False):
         target=next(iter(report["relative"]))
     m=report["relative"].get(target)
     rows=sorted(report["groups"].items())
-    right_height=max(540,310+50*len(rows))
-    panel=Image.new("RGB",(camera.width+500,max(camera.height+350,right_height)+64),"#171d26")
-    panel.paste(camera,(0,0));panel.paste(top,(0,camera.height))
-    d=ImageDraw.Draw(panel);x=camera.width+16;y=12
+    right_height=310
+    left_height=max(camera.height+100,camera.height+70+26*len(rows))
+    panel=Image.new("RGB",(max(camera.width,620)+500,
+        max(left_height,right_height+350)+80),"#171d26")
+    left_width=panel.width-500
+    panel.paste(camera,(0,0))
+    panel.paste(top,(left_width,right_height))
+    d=ImageDraw.Draw(panel);x=left_width+16;y=8
     def line(s,color="white"):
         nonlocal y
-        d.text((x,y),s,font=font,fill=color);y+=26
+        d.text((x,y),s,font=font,fill=color);y+=25
     line("相対位置計測 / 診断専用")
     line("基準: "+display_name(report.get("base")))
     line("対象: "+display_name(target) if target is not None else "対象: 選択してください")
@@ -162,13 +168,14 @@ def compose(image,report,font_path,*,geometry=None,detail=False):
             v=m[key];line(label+("  未定義" if v is None else f"  {math.degrees(v):+.2f}°"),COLORS[color])
     else:
         line("計測値なし")
-    y+=10;line("認識状況")
+    x=12;y=camera.height+10;line("認識状況 / 再投影誤差")
     for name,row in rows:
         expected=3 if name.startswith("agv_") else 4 if name.startswith(("pallet_","station_")) else None
         n=len(row["markers"])
-        line(f"{display_name(name)}  {n}"+(f"/{expected}" if expected else "")+f" 枚  {row['status']}")
+        status=f"{display_name(name)}  {n}"+(f"/{expected}" if expected else "")+f" 枚  {row['status']}"
         if "rms_px" in row:
-            line(f"RMS {row['rms_px']:.3f} px","#aab4c0")
+            status+=f" / RMS {row['rms_px']:.3f} px"
+        line(status)
     line(f"検出時間 {report['detection_ms']:.2f} ms")
     d.text((12,panel.height-55),"合成データ・実測ではありません" if report.get("source")=="synthetic_demo" else "診断専用・実機制御不可",font=font,fill="white")
     return panel,camera.size

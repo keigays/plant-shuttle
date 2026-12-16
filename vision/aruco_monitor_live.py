@@ -121,6 +121,7 @@ def main():
     p=argparse.ArgumentParser(description="ArUco映像診断・機器制御なし")
     src=p.add_mutually_exclusive_group(required=True)
     src.add_argument("--video",type=Path)
+    src.add_argument("--synthetic",action="store_true",help="合成画像でGUI操作を確認（カメラなし）")
     src.add_argument("--camera",type=int)
     p.add_argument("--live-approved",action="store_true",
         help="別途許可済みの場合のみ使用")
@@ -168,6 +169,13 @@ def main():
             calibration_id=args.calibration_id,expected_resolution=(args.width,args.height),
             max_rms_px=args.max_rms)
         limits=PoseLimits(2,args.max_corner_error,args.min_solution_gap)
+    if args.synthetic and metric:
+        p.error("synthetic mode uses only its own virtual calibration")
+    synthetic_frame=None
+    if args.synthetic:
+        from .aruco_monitor_demo import scene
+        synthetic_frame,calibration,geometry,_=scene()
+        limits=PoseLimits(2,3.,0.001)
     base=args.base
     advance=False
     target=None
@@ -189,7 +197,7 @@ def main():
     backend=cv2.CAP_DSHOW if args.backend=="dshow" else cv2.CAP_MSMF
     factory=(lambda:cv2.VideoCapture(args.camera,backend)) if live else (
         lambda:cv2.VideoCapture(str(args.video)))
-    source=DiagnosticCapture(factory,live=live,approved=args.live_approved,
+    source=None if args.synthetic else DiagnosticCapture(factory,live=live,approved=args.live_approved,
         width=args.width,height=args.height,fourcc=args.fourcc)
     focus=args.focus
     focus_result=None
@@ -201,12 +209,13 @@ def main():
         cv2.namedWindow("ArUco monitor",cv2.WINDOW_AUTOSIZE)
         cv2.setMouseCallback("ArUco monitor",on_mouse)
         while True:
-            frame=source.read()
+            frame=synthetic_frame.copy() if args.synthetic else source.read()
             if frame is None:
                 break
             now=time.perf_counter()
-            meta=source.metadata(frame)
-            allowed=metric and meta["actual_resolution"]==[args.width,args.height]
+            meta=({"source":"synthetic_demo","actual_resolution":[frame.shape[1],frame.shape[0]],
+                   "autofocus_raw":None,"focus_raw":None} if args.synthetic else source.metadata(frame))
+            allowed=args.synthetic or (metric and meta["actual_resolution"]==[args.width,args.height])
             if live and metric:
                 allowed=allowed and bool(focus_result and focus_result["auto_set_ok"] and
                     focus_result["focus_set_ok"] and meta["focus_raw"]==args.calibration_focus and
@@ -255,7 +264,7 @@ def main():
             mouse["context"]=(report,(shown.shape[1],shown.shape[0]),panel.size,
                 preview_size,(w,h))
             cv2.imshow("ArUco monitor",shown)
-            key=cv2.waitKey(1)&255
+            key=cv2.waitKey(30 if args.synthetic else 1)&255
             if key in (27,ord("q")):
                 break
             if key==ord("s"):
@@ -283,7 +292,8 @@ def main():
                     focus+=args.focus_step
                 focus_result=source.focus(auto=False,value=focus)
     finally:
-        source.close()
+        if source is not None:
+            source.close()
         cv2.destroyAllWindows()
 
 

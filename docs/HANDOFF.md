@@ -25,3 +25,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-16 Issue #35 ArUco共通検証ツール着手
 ユーザー一括承認（無接続の設計・実装・試験作成・commit/push/PR、実機起動・校正変更・再学習・マージ対象外）。先生の座標系設計書2026-12-16版、AGV3枚、DICT_4X4_250、4K優先、サイズ未確定。feature/aruco-monitor はmainから分離、PR31〜34未マージのため変更しない。第1段階は保存画像の複数セット識別・画素寸法・日本語PNG/JSON、実測配置/校正/明示閾値がある場合のみ相対計測候補。詳細 docs/aruco_monitor_implementation.md。新規6無接続試験作成、指定Anaconda環境未実行、成功件数なし。次は合成姿勢試験、ライブ・動画・色付き距離線・俯瞰図・CSV・UI、4K実測は別承認。現時点の診断ツールは運用許可・物理精度を保証しない。
+
+
+## 2026-12-16 第1段階の試験結果・姿勢追加試験
+ユーザー提供ログ：HEAD d817f57c2ea43ad15654e065ce4c3ae5a1188931、Windows Anaconda plant-shuttle の python.exe、python -m unittest discover -s tests -p test_aruco_monitor.py -v、6/6 OK、0.361秒。合成検出・基本計算のみ、実機精度や姿勢アダプタの合格ではない。未追跡ローカルファイルは保全。PR37はopen/draft、マージなし。追加 tests/test_aruco_monitor_pose.py（5件、コミット82eed6c30773ecf1768c29d569e044b2ca334242）：床面原点への高さ補正、パレット2枚観測と相対座標、1枚拒否、配置欠落拒否、非平面拒否。指定環境未実行。次は python -m unittest discover -s tests -p test_aruco_monitor_pose.py -v を1回。既存6件はコード不変のため再試験不要。ライブ機能・日本語画面・色付き距離線・俯瞰図は引き続き未実装、独立レビュー未実施。実機起動・校正変更・マージは禁止。

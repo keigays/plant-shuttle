@@ -17,7 +17,7 @@ def scene():
     k=np.array([[900.,0,640.],[0,900.,360.],[0,0,1.]])
     d=np.zeros(5)
     cal=IntrinsicCalibration(CameraIntrinsics("synthetic","demo",(w,h),
-        900.,900.,640.,360.),tuple(d),0.,"0"*64)
+        900.,900.,640.,360.),tuple(float(v) for v in d),0.,"0"*64)
     def square(x,y,z):
         return [(x,y+40,z),(x+40,y+40,z),(x+40,y,z),(x,y,z)]
     geometry={"agv_1":{220:square(-20,70,120),221:square(-90,-60,120),

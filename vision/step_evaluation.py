@@ -48,12 +48,21 @@ CRITERIA = {
 }
 
 
-def judge(key, definition, value):
-    """One computed comparison; never a formal result."""
+PROVISIONAL_NOTE = "暫定採用（2026-12-16ユーザー決定、先生の承認前）"
+
+
+def judge(key, definition, value, *, provisional=False):
+    """One computed comparison; never a formal result.
+
+    provisional marks the definition the user adopted provisionally
+    (decisions.md 2026-12-16); the other candidates stay in the output.
+    """
     c = CRITERIA[key]
     row = {"criterion": key, "text": c["text"], "definition": definition,
            "value": value, "unit": c["unit"], "interpretation": c["interpretation"],
-           "open_point": c["open_point"], "formal_result": None}
+           "open_point": c["open_point"], "provisional_adopted": provisional,
+           "provisional_note": PROVISIONAL_NOTE if provisional else None,
+           "formal_result": None}
     if "max" in c:
         row["limit"] = f"<= {c['max']}"
         within = None if value is None else value <= c["max"]
@@ -82,10 +91,10 @@ def c1_quality(npz_path):
         raise ValueError("focal lengths must be positive")
     diff = abs(fx - fy) / ((fx + fy) / 2) * 100
     mean_err = extras.get("mean_reprojection_error")
-    checks = [judge("c1_reprojection", "全体RMS（calibrateCameraの戻り値）", rms)]
+    checks = [judge("c1_reprojection", "全体RMS（calibrateCameraの戻り値）", rms, provisional=True)]
     if mean_err is not None:
         checks.append(judge("c1_reprojection", "画像ごとRMSの平均", mean_err))
-    checks.append(judge("c1_fx_fy", "|fx-fy| / ((fx+fy)/2) × 100", diff))
+    checks.append(judge("c1_fx_fy", "|fx-fy| / ((fx+fy)/2) × 100", diff, provisional=True))
     return {"calibration": {"file_name": Path(npz_path).name,
                             "sha256": file_sha256(npz_path), "resolution": list(dims)},
             "fx": fx, "fy": fy, "cx": float(k[0, 2]), "cy": float(k[1, 2]),
@@ -133,7 +142,7 @@ def c1_move(near, far, npz_path, *, inner_corners, square_mm):
             "depth_difference_mm": depth, "along_board_normal_mm": normal,
             "board_rotation_change_deg": turn,
             "conditions": loaded[0][2],
-            "checks": [judge("c1_move", "ボード原点の3次元移動量", d3),
+            "checks": [judge("c1_move", "ボード原点の3次元移動量", d3, provisional=True),
                        judge("c1_move", "カメラ奥行き(z)の差", depth),
                        judge("c1_move", "移動前のボード法線方向の移動量", normal)]}
 
@@ -248,10 +257,11 @@ def repeat_checks(stats):
         return None if v is None else max(v)
     return [
         judge("c2_repeat_position", "各軸の標準偏差の最大", mx(p["std_ddof1"])),
-        judge("c2_repeat_position", "3次元偏差（平均からの距離）の最大", stats["deviation_3d_mm"]["max"]),
+        judge("c2_repeat_position", "3次元偏差（平均からの距離）の最大", stats["deviation_3d_mm"]["max"],
+              provisional=True),
         judge("c2_repeat_position", "3次元偏差のRMS（ddof=1）", stats["deviation_3d_mm"]["rms_ddof1"]),
         judge("c2_repeat_position", "各軸の範囲（最大−最小）の最大", mx(p["range"])),
-        judge("c2_repeat_orientation", "平均姿勢からの3次元角度偏差の最大", o["max"]),
+        judge("c2_repeat_orientation", "平均姿勢からの3次元角度偏差の最大", o["max"], provisional=True),
         judge("c2_repeat_orientation", "3次元角度偏差のRMS（ddof=1）", o["rms_ddof1"]),
         judge("c2_repeat_orientation", "yawの標準偏差", None if y is None else y["std_ddof1"]),
         judge("c2_repeat_orientation", "yawの最大偏差", None if y is None else y["max_abs_deviation"]),
@@ -275,10 +285,11 @@ def compare_series(before, after, kind):
            "note": "差は基準フレーム（基準セットまたはカメラ）で表した平均同士の差。yawは反時計回りが正。"}
     if kind == "translation":
         out["checks"] = [judge("c2_translation", "平均位置の3次元距離", out["distance_3d_mm"]),
-                         judge("c2_translation", "平均位置の水平面(xy)内距離", out["distance_xy_mm"])]
+                         judge("c2_translation", "平均位置の水平面(xy)内距離", out["distance_xy_mm"],
+                               provisional=True)]
     elif kind == "rotation":
         out["checks"] = [judge("c2_rotation", "yaw差の大きさ（符号は別記録）",
-                               None if yaw is None else abs(yaw)),
+                               None if yaw is None else abs(yaw), provisional=True),
                          judge("c2_rotation", "平均姿勢間の3次元回転角", geo)]
     else:
         out["spread_comparison"] = {
@@ -288,7 +299,16 @@ def compare_series(before, after, kind):
             "after_orientation_max_deg": after["orientation_deviation_deg"]["max"],
             "before_marker_count": before["marker_count"],
             "after_marker_count": after["marker_count"]}
-        out["checks"] = [judge("c2_occlusion", "比較方法未確定（値のみ記録）", None)]
+        # Provisional (user, 2026-12-16): the occluded (after) series must meet
+        # the same criteria as normal; translation/rotation under occlusion are
+        # separate --compare runs between occluded series.
+        out["checks"] = [
+            judge("c2_repeat_position", "隠した系列に通常時と同じ基準：平均からの3次元偏差の最大",
+                  after["deviation_3d_mm"]["max"], provisional=True),
+            judge("c2_repeat_orientation", "隠した系列に通常時と同じ基準：平均姿勢からの3次元角度偏差の最大",
+                  after["orientation_deviation_deg"]["max"], provisional=True),
+            judge("c2_occlusion", "移動・回転は隠した系列どうしの translation/rotation 比較で同じ基準を適用",
+                  None, provisional=True)]
     return out
 
 
@@ -329,7 +349,8 @@ def evaluate_c2(series, target, base=None, comparisons=()):
 # ---------------------------------------------------------------- output
 
 CHECK_FIELDS = ["scope", "criterion", "text", "definition", "value", "unit", "limit",
-                "within_computed", "interpretation", "open_point", "formal_result"]
+                "within_computed", "provisional_adopted", "provisional_note",
+                "interpretation", "open_point", "formal_result"]
 SAMPLE_FIELDS = ["series", "folder", "included", "reason", "captured_at_utc", "frame_number",
                  "x_mm", "y_mm", "z_mm", "yaw_deg", "marker_count", "marker_ids",
                  "rms_px", "max_error_px"]
@@ -396,14 +417,15 @@ def markdown_record(result):
         for name, s in result["series"].items():
             n = s["stats"]["n"] if s["stats"] else 0
             lines.append(f"系列 {name}：採用 {n} 件、除外 {len(s['excluded'])} 件")
-    lines += ["", "| 範囲 | 試験（手順書） | 判定に使った値の定義 | 測定値 | 合格基準 | 計算上の比較 | 解釈 | 合否 |",
-              "|---|---|---|---|---|---|---|---|"]
+    lines += ["", "| 範囲 | 試験（手順書） | 判定に使った値の定義 | 測定値 | 合格基準 | 計算上の比較 | 暫定採用 | 解釈 | 合否 |",
+              "|---|---|---|---|---|---|---|---|---|"]
     for c in _all_checks(result):
         unit = c["unit"] or ""
         lines.append(f"| {c['scope']} | {c['text']} | {c['definition']} | {_fmt(c['value'])} {unit} | "
-                     f"{c['limit'] or '—'} | {_fmt(c['within_computed'])} | "
+                     f"{c['limit'] or '—'} | {_fmt(c['within_computed'])} | {'暫定' if c['provisional_adopted'] else '参考'} | "
                      f"{c['interpretation']}：{c['open_point']} | （人が記入） |")
-    lines += ["", "合否は人が判定する。解釈が未確定・要確認の項目は、定義の合意後に判定する。",
+    lines += ["", f"「暫定」は{PROVISIONAL_NOTE}の定義。「参考」は他の候補の値。",
+              "合否は人が判定する。定義は先生の承認後に確定する。",
               "うまくいかなかったこと・気づいたこと：", "次のステップに進むか： はい ／ いいえ（戻り先：        ）", ""]
     return "\n".join(lines)
 

@@ -218,8 +218,15 @@ class C2ComparisonTests(unittest.TestCase):
                             [("occlusion", "full", "hidden")])
         c = r["comparisons"][0]
         self.assertEqual(c["spread_comparison"]["after_marker_count"], {"min": 2, "max": 2})
-        self.assertIsNone(c["checks"][0]["within_computed"])
-        self.assertEqual(c["checks"][0]["interpretation"], "未確定")
+        pos, ori, note = c["checks"]
+        # Provisional rule: the occluded series meets the normal repeat criteria.
+        self.assertAlmostEqual(pos["value"], 0.05, places=6)
+        self.assertTrue(pos["within_computed"])
+        self.assertTrue(ori["within_computed"])
+        self.assertIsNone(note["within_computed"])
+        self.assertTrue(all(x["provisional_adopted"] and x["formal_result"] is None
+                            for x in c["checks"]))
+        self.assertEqual(note["interpretation"], "未確定")
 
     def test_repeat_checks_list_every_candidate_as_undetermined(self):
         r = self.run_compare("translation", [pose()] * 3, [pose(100)] * 3)
@@ -228,6 +235,38 @@ class C2ComparisonTests(unittest.TestCase):
         self.assertTrue(all(c["interpretation"] == "未確定" and c["formal_result"] is None
                             for c in checks))
         self.assertEqual(r["series"]["before"]["procedure_repeat_count"], 10)
+
+
+class ProvisionalDefinitionTests(unittest.TestCase):
+    """User's provisional choices (2026-12-16) are flagged; all candidates stay."""
+    def adopted(self, checks):
+        return [c["definition"] for c in checks if c["provisional_adopted"]]
+
+    def test_flags_match_the_recorded_decision(self):
+        with TemporaryDirectory() as d:
+            q = c1_quality(write_npz(Path(d) / "c.npz"))
+            series = {"a": series_dir(d, "a", [pose()] * 2),
+                      "b": series_dir(d, "b", [pose(100, yaw_deg=90)] * 2)}
+            r = evaluate_c2(series, "pallet_1", "station_A",
+                            [("translation", "a", "b"), ("rotation", "a", "b")])
+        self.assertEqual(self.adopted(q["checks"]),
+                         ["全体RMS（calibrateCameraの戻り値）", "|fx-fy| / ((fx+fy)/2) × 100"])
+        self.assertEqual(len(q["checks"]), 3)
+        self.assertEqual(self.adopted(r["series"]["a"]["checks"]),
+                         ["3次元偏差（平均からの距離）の最大", "平均姿勢からの3次元角度偏差の最大"])
+        self.assertEqual(len(r["series"]["a"]["checks"]), 8)
+        t, rot = r["comparisons"]
+        self.assertEqual(self.adopted(t["checks"]), ["平均位置の水平面(xy)内距離"])
+        self.assertEqual(self.adopted(rot["checks"]), ["yaw差の大きさ（符号は別記録）"])
+        for c in q["checks"] + t["checks"] + rot["checks"]:
+            self.assertIsNone(c["formal_result"])
+            self.assertEqual(c["provisional_note"] is not None, c["provisional_adopted"])
+
+    def test_c1_move_adopts_3d_displacement(self):
+        with TemporaryDirectory() as d:
+            near, far = C1Tests.move_folders(None, d)
+            m = c1_move(near, far, write_npz(Path(d) / "c.npz"), inner_corners=(9, 6), square_mm=28.)
+        self.assertEqual(self.adopted(m["checks"]), ["ボード原点の3次元移動量"])
 
 
 class C2AbnormalTests(unittest.TestCase):

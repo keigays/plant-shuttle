@@ -366,3 +366,7 @@ Claude Codeが実行。環境 C:\…\anaconda3\envs\plant-shuttle\python.exe（s
 
 ## 2026-12-16 C0共通関数・C1/C2判定と集計の追加後の回帰（AI実行）
 Claude Codeが実行。環境 C:\…\anaconda3\envs\plant-shuttle\python.exe（sys.executable確認、Python 3.14.10）。対象：857dd1e に今回の変更を加えた作業ツリー（このあと1コミットにまとめる。コミット後の再実行はしていない）。コマンド python -m unittest に tests/test_aruco_monitor*.py、test_frames.py、test_step_evaluation.py、test_vision_*.py の20モジュールを指定、213/213 OK、9.06秒（ArUco 79、frames 15（新規）、step_evaluation 22（新規）、既存vision 97）。vision/calibration.py の切り出し（kabsch、read_legacy_npz）の影響範囲として test_vision_* を含めた。アーム・AGV・安全系の試験は変更の影響範囲外のため実行していない。カメラ・GUI窓・機器接続なし（合成画像・一時フォルダ・合成のsnapshot reportのみ）。実画像・実物でのC1/C2は未実施で、この結果は手順書の合格を意味しない。
+
+
+## 2026-12-16 最新コミットの確認と暫定判定方法の反映（AI実行）
+確認：HEAD af902efe621d7e5f477afd68be814d4f84417356 は origin/feature/aruco-monitor と一致。前節の213/213 OK は af902ef と同一内容の作業ツリーで実行（コミット後の差分なしを git diff で確認）したため、同一コード・同一条件として再実行しない（AGENTS.md の効率化規定）。今回の変更（暫定判定方法の印付け、vision/step_evaluation.py と tests/test_step_evaluation.py のみ）の影響範囲として、指定Anaconda環境 plant-shuttle（Python 3.14.10）で python -m unittest tests.test_step_evaluation を実行、24/24 OK、1.87秒（既存22件＋新規2件、隠れ比較の試験1件を暫定方法に合わせて変更）。他モジュールは step_evaluation を参照しないため再実行していない。カメラ・機器接続なし。

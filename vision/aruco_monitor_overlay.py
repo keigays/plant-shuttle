@@ -76,8 +76,10 @@ def draw_overlay(image, report, calibration, *, target=None, axes=True,
         ok,p,q=cv2.clipLine((0,0,out.shape[1],out.shape[0]),p,q)
         if ok:
             cv2.line(out,p,q,bgr,3,cv2.LINE_AA)
-            if label and labels:
-                cv2.putText(out,label,q,cv2.FONT_HERSHEY_SIMPLEX,0.65,bgr,2,cv2.LINE_AA)
+            if label and (labels or color in ('x','y','z')):
+                scale=max(0.65,out.shape[1]/1100)
+                cv2.putText(out,label,q,cv2.FONT_HERSHEY_SIMPLEX,scale,(30,30,30),4,cv2.LINE_AA)
+                cv2.putText(out,label,q,cv2.FONT_HERSHEY_SIMPLEX,scale,bgr,2,cv2.LINE_AA)
     if axes:
         for name,t in poses.items():
             o=t[:3,3]

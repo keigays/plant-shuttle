@@ -326,3 +326,7 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 ユーザー提供ログ：HEAD a0a7707268322d0a01d5acd5407f0ef87d2495bf、Windows Anaconda plant-shuttle、python -m unittest discover -s tests -p test_aruco_monitor_pose.py -v、5/5 OK、0.286秒。先行6件と合計11件（段階別、回帰一括ではない）。物理精度未評価。
 新規 vision/aruco_monitor_live.py：既存analyze/render再利用、保存動画または別途許可されたUSBカメラ、4K初期要求、DShow/MSMF選択、FOURCC任意、実画像解像度・ドライバ報告FPS・ループFPS・検出時間・AF/焦点生値を記録。元画像で検出、画面のみ縮小。Sで新規フォルダへ元PNG/描画PNG/JSON、Q/Esc終了。AF/手動は要求と読取値を区別（ドライバ動作未確認）。現段階のライブは未校正の画素診断のみ。M/[ ]には起動時の明示焦点値が必要。動画の再生速度は実時間に同期しない。カメラreadのブロック上限は保証しない。実機を起動せず、既存校正・制御経路不変。
 新規 tests/test_aruco_monitor_live.py 9件（模擬バックエンド、保存一時フォルダのみ）：承認ガード、4K要求と実解像度の差、open/read失敗時解放、動画EOF、フォーカス成功/失敗、FOURCC、保存上書き拒否。指定環境未実行。次は python -m unittest discover -s tests -p test_aruco_monitor_live.py -v。GUI描画、実カメラAF値、4K能力は未確認。ライブ校正値・配置入力、距離線/俯瞰図、選択UI、CSVは残り。独立レビュー未実施、PR37マージなし。
+
+
+## 2026-12-16 ライブ試験結果・俯瞰表示初期版
+ユーザー提供ログ HEAD 3900e3c95d8bec85c1a9adfd64204c62ddc25b9c、指定Anaconda環境、test_aruco_monitor_live.py 9/9 OK、0.115秒。段階別累計20件、実機未検証。追加 vision/aruco_monitor_view.py、ライブCLIに校正/配置/明示閾値入力、基準切替B、同一フレームの基準XY俯瞰図、S保存時のCSVを接続。ライブ実寸計測は実解像度一致と手動焦点要求成功、宣言された校正時のAF/焦点読取値一致が条件。これは物理的焦点固定・機器同一性を証明しない。固定値未登録時は画素診断のみ。距離線は俯瞰上のセット原点間、回転方向は対象+Xの投影。表示は診断専用。任意2点選択、映像上の3D軸/距離/角度描画、全表示切替、非平面対応は未実装。追加5試験 test_aruco_monitor_view.py（基準切替・座標・欠落・CSV・未校正）未実行。ライブCLI変更に伴い既存9試験も回帰対象。描画・統合CLI・フォーカス条件の試験は追加必要。実機・再学習・既存校正変更・マージなし。独立レビュー未実施。

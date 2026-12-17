@@ -22,7 +22,7 @@
 |---|---|---|---|---|
 | C0 共通関数 | frames.py（make_T、inv_T、apply、apply_dir、rot_z、average_T、fit_rigid、T_from_pose2d、pose2d_from_T、wrap、pose_error）と test_frames.py | vision/transforms.py（apply、inverse、compose、camera_to_arm、platform_point_to_arm）、vision/models.py RigidTransform（直交性・行列式の検証）、vision/calibration.py fit_arm_board（Kabsch）、aruco_monitor_demo.rot_z | あり（2026-12-16 vision/frames.py、tests/test_frames.py 15件） | pose_error と設計書7.5③・7.6の取り決め（最新版の設計書の確認待ち、D2）。新規コードの記号は D3 の対応表に従う |
 | C0 取り決め | パレット座標、番号表、ファイル形式、AGV指令・返事、通信 | agv_interface_proposal.md（案）、environment_calibration_design.md（案）、ArUco共通検証ツール | 部分 | §4のとおり、未決定と相違あり |
-| C1 カメラ校正 | 20枚程度、calib_run.py。RMS 0.5px以下、fx・fyの差0.5%以内、100mm遠ざけ100±2mm | calibration/calibrate_camera.py（旧。1280×720、出力先が固定）、vision/calibration.py load_legacy_intrinsics、vision/aruco_calibration_record.py（条件が一致する保存画像から計算して記録）、aruco_real_device_test_procedure.md | 判定・計算あり（vision/step_evaluation.py c1、実測なし） | ChArUco未対応、ファイル名 camera_<ステーション>.npz、判定値の定義の確定（要確認） |
+| C1 カメラ校正 | 20枚程度、calib_run.py。RMS 0.5px以下、fx・fyの差0.5%以内、100mm遠ざけ100±2mm | calibration/calibrate_camera.py（旧。1280×720、出力先が固定）、vision/calibration.py load_legacy_intrinsics、vision/aruco_calibration_record.py（条件が一致する保存画像から計算して記録）、aruco_real_device_test_procedure.md | 判定・計算あり（vision/step_evaluation.py c1、ChArUco対応、実測なし） | ファイル名 camera_<ステーション>.npz、判定値の定義の確定（要確認） |
 | C2 マーカーの姿勢 | T_cam_pallet、T_cam_agv。繰り返し・平行移動・回転・一部隠れ | vision/markers.py（IPPE、曖昧解の拒否）、aruco_monitor_core.estimate_group、ArUco共通検証ツール | あり（集計は vision/step_evaluation.py c2、実測なし） | 実測、「ばらつき」等の定義の確定（未確定） |
 | P1 ステーション座標B | 基準マーカー→T_s_cam（10枚平均）、station_B.npz、カメラのずれ警告 | アーム固定ボードT_C_Mの推定案（environment_calibration_design.md）、calibration_store.py（候補保存） | 部分 | 10枚平均、station_B.npz形式、保存値との比較による警告 |
 | P2 花の位置（1枚） | 視線と平面z0の交点、±5mm | calibration.normalized_ray（歪み補正）、detection.FlowerDetector、認識診断一式 | 部分 | 平面との交点の関数 |
@@ -64,7 +64,7 @@
 | 4 | マーカー番号（パレット） | 1枚に4個、パレットn：4(n−1)〜4n−1、最大50枚 | ツールが同じ | **一致** |
 | 5 | マーカー番号（ステーション） | A：200〜203、B：204〜207、C：208〜211、予備212〜219 | ツールが同じ | **一致** |
 | 6 | マーカー番号（AGV） | **1台に2個**（AGV1：220〜221、AGV2：222〜223…） | Issue #35とツールは **1台に3個**（AGV1：220〜222） | **3枚で決定済み**（D1。設計書との差として記録） |
-| 7 | 校正ボード | チェッカーボードまたはChArUco（DICT_5X5_100） | チェッカーボード9×6・28mm（旧）のみ | 未対応。C1はChArUcoを使う方針（2026-12-16ユーザー）。校正計算と100mm遠ざけ計算のChArUco対応が必要 |
+| 7 | 校正ボード | チェッカーボードまたはChArUco（DICT_5X5_100） | チェッカーボード9×6・28mm（旧）とChArUco（2026-12-17追加、無接続試験のみ） | C1はChArUco（DICT_5X5_100、7×10マス、25mm／18mm、A4、暫定）。実画像での確認が必要 |
 | 8 | ステーション座標 | 床（Bはアームの架台）の基準マーカーボード。2枚以上を離して置く | アーム固定ボード（role arm_fixed）、T_B_M、T_C_M | 考え方は一致。名前と保存形式が違う |
 | 9 | ファイル形式 | camera_<ステーション>.npz、station_<ステーション>.npz、arm_B.npz、agv_<番号>.npz、pallet_<番号>.npz、state.json、map.json | camera_params.npz（旧）、校正候補JSON（calibration_store）、条件記録JSON、ツールの配置JSON | 対応表で整理（D4） |
 | 10 | AGVへの指令 | AGV座標の移動量 (dx, dy, dθ) | MOVE_REL（angle_deg、distance_mm）＋ROTATE_REL（案、チーム未合意） | 合意待ち。既存は変更しない（D5） |

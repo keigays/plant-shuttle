@@ -36,33 +36,36 @@
 目的：4Kが実際に取得できるか、手動焦点の要求が通り読取値が安定するか、処理速度はどれくらいかを確かめる。AGV・アームは電源を切っておく。計測（校正・配置）は指定しないので、画面の値は画素の診断だけ。1段階ずつ終えて、結果を人が確認してから次へ進む。
 
 起動前の確認（人）：
-- 撮るカメラだけをUSBに挿す。ノートPCの内蔵カメラがある場合、`--camera 0` が内蔵カメラのことがある。映像が違うカメラなら Q で閉じ、番号を変える。
+- 撮るカメラだけをUSBに挿す。ノートPCの内蔵カメラがある場合、`--camera 0` が内蔵カメラのことがある。起動したらレンズを手で覆い、映像が暗くなることで対象カメラか確かめる。違うカメラなら Q で閉じる。
+- **DW50 Pro は `--backend msmf` を使う（2026-12-17確認）。** DirectShow（dshow）で3840×2160を要求すると、解像度は3840×2160になるが画像が真っ黒になる（2026-12-11のprobe記録：dshowの4KはMJPG・YUY2とも平均輝度0、msmfの4Kは正常。DirectShowでも2560×1440以下は正常。旧 aruco_angle_test.py の実測メモ「MSMF=4K約30fps / DSHOW=MJPGにならず4K 1fps」。2026-12-17のA-1（dshow）でも真っ黒）。MSMFとDirectShowでカメラ番号の順番が同じとは限らない。
+- 表示は画面の作業領域（タスクバーを除く）に収まるよう自動で縮小し、左上に置く（2026-12-17修正。125%表示で確認済み）。縮小は画面表示だけで、検出・S保存の画像は元の解像度のまま。もし下端が見えない場合も S は効き、値は保存した report.json と preview.png に残る。
 - 他のアプリ（カメラアプリ、Teams、Zoom、OBSなど）でカメラを使っていない。
 - フォントのファイルがある（例：C:/Windows/Fonts/meiryo.ttc）。出力先は毎回新しいフォルダ名にする（my_test_images/ は .gitignore 済み）。
 - カメラは三脚などに固定し、本番に近い高さ・向きにする。校正ボード（ChArUco）を本番の作業距離に置く。
 
 ### A-1 取得の確認（焦点は指定しない）
 ```
-python -m vision.aruco_monitor_live --camera 0 --live-approved --backend dshow --fourcc MJPG --font C:/Windows/Fonts/meiryo.ttc --output my_test_images/stageA1_01
+python -m vision.aruco_monitor_live --camera <番号> --live-approved --backend msmf --fourcc MJPG --width 3840 --height 2160 --font C:/Windows/Fonts/meiryo.ttc --output my_test_images/stageA1_02
 ```
 | 画面の場所 | 確認すること | 良い状態 |
 |---|---|---|
-| 映像の下の1行 | 解像度 | [3840, 2160] |
+| 左下の1行目（安全表示の右） | 解像度 | 3840×2160 |
 | 同じ行 | FPS（処理を含むループの速さ） | 数値を記録（基準なし。D10の評価に使う） |
-| 同じ行 | AF と 焦点 の読取値 | 数値を記録（None なら読取不可） |
+| 同じ行 | 取得方式と映像形式 | msmf MJPG |
+| 左下の2行目 | AF・焦点・ズームの読取値 | 数値を記録（「未確認」は読取不可） |
 | 右側「計測:」 | 状態 | 「画素診断のみ」、理由「校正・配置未指定」。「解像度不一致」が出たら中止 |
 | 左下「認識状況」 | 検出時間 | ms を記録 |
 | 映像 | 途切れ・固まり・色の異常 | なし |
 
-- 30秒ほど置き、映像が止まらないこと、AF・焦点の読取値を記録する。
+- 30秒ほど置き、映像が止まらないこと、AF・焦点・ズームの読取値を記録する。ズームは読むだけで設定しない。読取値が同じでも、ズームが物理的に固定された証明にはならない（ドライバーが未対応の値を0と返すこともある）。
 - 校正ボードが写った状態で S を1回押す。保存先フォルダ名をメモする。Q で終了。
-- 保存した report.json で、`actual_resolution`、`backend`（dshow）、`fourcc`（MJPG）、`fourcc_requested`、`reported_fps`、`property_set_results`、`focus_raw`、`autofocus_raw` を確認する。
-- 解像度が違う、または映像が出ない場合：`--fourcc` を外して1回だけ試す。それでも駄目なら `--backend msmf` を1回試す。結果を記録し、それ以上は試さずに相談する。
+- 保存した report.json で、`actual_resolution`、`backend`（msmf）、`fourcc`（MJPG）、`fourcc_requested`、`reported_fps`、`property_set_results`、`focus_raw`、`autofocus_raw`、`zoom_raw` を確認する（`zoom_raw` が null なら読取不可＝未確認）。
+- 解像度が違う、映像が出ない、または真っ黒の場合：設定を変えて試さずに Q で終了し、記録して相談する（設定の変更は人の承認を得てから）。
 
 ### A-2 手動焦点の確認
 A-1で読んだ焦点の値（AFで合っていた値）を出発点にする。
 ```
-python -m vision.aruco_monitor_live --camera 0 --live-approved --backend dshow --fourcc MJPG --focus <焦点値> --font C:/Windows/Fonts/meiryo.ttc --output my_test_images/stageA2_01
+python -m vision.aruco_monitor_live --camera <番号> --live-approved --backend msmf --fourcc MJPG --focus <焦点値> --font C:/Windows/Fonts/meiryo.ttc --output my_test_images/stageA2_01
 ```
 - 映像の下の行で、AF の読取値が手動を表す値（多くの機種で0）になり、焦点の読取値が要求値と同じになることを確認する。
 - 校正ボードのマスの角とマーカーの縁がくっきり見えるか確認する。ぼけている場合は [ と ] で5ずつ変え、いちばんくっきりした値をメモする。
@@ -74,14 +77,14 @@ A-2で決めた値で、新しい出力先を指定して起動し直す（例�
 
 ### 中止条件と記録
 - 中止：映像が途切れる、解像度が要求と違う、焦点の読取値が変わり続ける、AF・焦点の読取値が None（校正の記録が作れないため相談）。
-- 記録（test_results.md）：日付、HEAD、許可した人、カメラ番号と機種、解像度、取得方式、映像形式、FPS、検出時間、焦点要求値と読取値、AF読取値、A-1〜A-3の可否。
+- 記録（test_results.md）：日付、HEAD、許可した人、カメラ番号と機種、解像度、取得方式、映像形式、FPS、検出時間、焦点要求値と読取値、AF読取値、ズーム読取値、A-1〜A-3の可否。
 - A-3まで良好なら、その焦点値・取得方式・映像形式を段階B・C1で使う値として決める。
 
 ## 3. 段階B：4K校正画像の撮影（C1）※要許可
-> **注意（2026-12-16）：C1はChArUcoボードを使う予定だが、校正計算（段階C）と100mm遠ざけの計算（§10 c1 --near/--far）は現在チェッカーボードにしか対応していない。ChArUco対応を実装・試験するまで段階B・Cは行わない。** 撮影（S保存）自体はボードの種類に依存しない。ChArUcoの辞書を DICT_4X4_250 にすると、ボードのマーカー（ID 0から）がパレットのIDとして認識され、画面が「パレット」「ID重複」で埋まるため、別の辞書（手順書の例 DICT_5X5_100）にする。
+> **ChArUcoボード（2026-12-17ユーザー決定）：DICT_5X5_100、7×10マス、マス25mm、マーカー18mm、A4（暫定、実寸は印刷後に確認）。** 校正計算（段階C）と100mm遠ざけ（§10）は `--board charuco` で対応済み（無接続試験のみ、実画像は未確認）。印刷用画像：`python -m vision.charuco_board_image --output my_test_images/<新しい名前>.png`（A4・600dpi、100mmの目盛り付き）。印刷は「実際のサイズ（100%）」で行い、目盛りが100mmか、マスとマーカーの一辺を定規で測って、その実測値を `--square-mm`・`--marker-mm` に使う。平らな硬い板に、しわ・浮きなく貼る。撮影（S保存）自体はボードの種類に依存しない。1枚の画像で使える角が12点未満の場合、その画像は計算に使わない（ツールの内部既定値 `--min-corners 12`、手順書の基準ではない）。ChArUcoの辞書を DICT_4X4_250 にすると、ボードのマーカー（ID 0から）がパレットのIDとして認識され、画面が「パレット」「ID重複」で埋まるため、別の辞書（手順書の例 DICT_5X5_100）にする。
 - 段階A-3と同じ引数（同じ `--focus`、`--fourcc`、`--backend`）で起動し、出力先を校正専用の新しいフォルダにする。
 ```
-python -m vision.aruco_monitor_live --camera 0 --live-approved --backend dshow --fourcc MJPG --focus <A-3の値> --font C:/Windows/Fonts/meiryo.ttc --output my_test_images/calib4k_01
+python -m vision.aruco_monitor_live --camera <番号> --live-approved --backend msmf --fourcc MJPG --focus <A-3の値> --font C:/Windows/Fonts/meiryo.ttc --output my_test_images/calib4k_01
 ```
 - **撮影中は焦点・AF・解像度を変えない**（A・M・[ ] を押さない）。押した場合は終了し、新しいフォルダで撮り直す（保存の条件が混ざると段階Cで計算しない）。
 - 校正ボードを画面の中央・四隅・端、傾き（左右上下に約20〜40度）、距離の違う位置に置き、20枚以上 S で保存する。
@@ -91,10 +94,11 @@ python -m vision.aruco_monitor_live --camera 0 --live-approved --backend dshow -
 
 ## 4. 段階C：校正の計算と条件記録（カメラ不要）
 ```
-python -m vision.aruco_calibration_record --captures my_test_images/calib4k_01 --board-cols 9 --board-rows 6 --square-mm <実測値> --camera-id <カメラ名> --calibration-id <校正名> --max-rms <許容値> --npz my_test_images/calib4k_01.npz --record my_test_images/calib4k_01_conditions.json
+python -m vision.aruco_calibration_record --captures my_test_images/calib4k_01 --board charuco --charuco-squares 7 10 --square-mm <実測値> --marker-mm <実測値> --dictionary DICT_5X5_100 --camera-id <カメラ名> --calibration-id <校正名> --max-rms <許容値> --npz my_test_images/calib4k_01.npz --record my_test_images/calib4k_01_conditions.json
 ```
-- すべての保存画像で、取得方式・映像形式・焦点要求値・焦点読取値・AF読取値・解像度が一致しないと計算しない（混在を防ぐ）。
-- 出力NPZは既存と同じ形式。条件記録JSONは NPZ の SHA256、識別名、解像度、取得条件、使用画像、画像ごとの誤差を持つ。
+- すべての保存画像で、取得方式・映像形式・焦点要求値・焦点読取値・AF読取値・ズーム読取値・解像度が一致しないと計算しない（混在を防ぐ）。ズーム読取値が読めない（null）場合は計算するが、条件記録に `zoom_raw: null`（未確認）と残り、ズームが固定されたとは扱わない。計測時は、校正時と今のズーム読取値が両方読めて違えば計測しない。どちらかが読めなければ右側に「ズーム未確認」と黄色で表示する。
+- チェッカーボードの場合は `--board chessboard --board-cols 9 --board-rows 6 --square-mm <実測値>`（従来どおり。`--board` を省略するとチェッカーボード）。
+- 出力NPZは既存と同じ形式（ボードの種類・寸法・辞書を追加で記録）。条件記録JSONは NPZ の SHA256、識別名、解像度、取得条件、使用画像、画像ごとの誤差を持つ。
 - 既存ファイルがあれば書き込まずに止まる。
 - 記録する：使用枚数、RMS、ボードが見つからなかった画像、出力ファイルのSHA256。
 - **C1の合格判定**（§9）：`--max-rms 0.5` を使う（超えるとNPZを書かずに止まり、RMSが表示される。その値も記録する）。fx と fy の差（0.5%以内）と100mm遠ざけ試験は `vision.step_evaluation c1` で計算する（§10）。
@@ -104,7 +108,7 @@ python -m vision.aruco_calibration_record --captures my_test_images/calib4k_01 -
 1. AGV（電源オフ）とパレットを床に置き、基準位置からのずれ（X・Y mm）と回転角を巻尺・分度器で実測する。少なくとも3配置（回転0度・+30度・-30度、距離を変える）。
 2. 計測モードで起動する。
 ```
-python -m vision.aruco_monitor_live --camera <番号> --live-approved --fourcc MJPG --focus <校正時と同じ値> --font <フォント> --calibration my_test_images/calib4k_01.npz --conditions-record my_test_images/calib4k_01_conditions.json --camera-id <カメラ名> --calibration-id <校正名> --geometry <配置JSON> --lift-state agv_1=down --max-rms <値> --max-corner-error <値> --min-solution-gap <値> --output my_test_images/aruco_verify_01
+python -m vision.aruco_monitor_live --camera <番号> --live-approved --backend msmf --fourcc MJPG --focus <校正時と同じ値> --font <フォント> --calibration my_test_images/calib4k_01.npz --conditions-record my_test_images/calib4k_01_conditions.json --camera-id <カメラ名> --calibration-id <校正名> --geometry <配置JSON> --lift-state agv_1=down --max-rms <値> --max-corner-error <値> --min-solution-gap <値> --output my_test_images/aruco_verify_01
 ```
 3. 右上の「計測:」が「校正条件と読取値一致」になっていることを確認する。不一致の理由が出た場合は計測値を使わない。
 4. 各配置で S を押し、`measurements.csv` の x/y/z、方向角、相対回転角を実測値と比べる。同じ配置で5回以上保存してばらつきも記録する。
@@ -147,7 +151,7 @@ test_results.md に、日付、HEAD、環境、段階、許可した人、カメ
 ## 10. C1・C2の計算と集計（カメラ不要）
 保存済みのファイルだけを読む。出力は新しいファイルだけで、同じ名前があれば何も書かずに止まる。
 ```
-python -m vision.step_evaluation c1 --calibration my_test_images/calib4k_01.npz --near my_test_images/c1_move/<遠ざける前> --far my_test_images/c1_move/<遠ざけた後> --inner-corners 9 6 --square-mm <実測値> --output-prefix my_test_images/c1_eval_01
+python -m vision.step_evaluation c1 --calibration my_test_images/calib4k_01.npz --near my_test_images/c1_move_01/<遠ざける前> --far my_test_images/c1_move_01/<遠ざけた後> --board charuco --charuco-squares 7 10 --square-mm <実測値> --marker-mm <実測値> --output-prefix my_test_images/c1_eval_01
 python -m vision.step_evaluation c2 --target pallet_1 --base station_B --series repeat my_test_images/c2/repeat --series move_before my_test_images/c2/move_before --series move_after my_test_images/c2/move_after --compare translation move_before move_after --output-prefix my_test_images/c2_eval_01
 ```
 - 出力：`<名前>.json`（全部の値）、`<名前>_checks.csv`（判定に使える値の一覧）、`<名前>_samples.csv`（C2、1回ごとの値と除外理由）、`<名前>_record.md`（付録2の形の下書き）。下書きを docs/step_records/ へ写して、合否を人が記入する。

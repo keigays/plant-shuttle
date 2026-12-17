@@ -1,8 +1,11 @@
 import unittest
+from pathlib import Path
 import numpy as np
 from PIL import ImageFont
 from vision.aruco_monitor_dashboard import (
-    display_name, board_polygons, grid_step, camera_preview, topdown)
+    display_name, board_polygons, grid_step, camera_preview, topdown, compose)
+
+FONT="C:/Windows/Fonts/meiryo.ttc"
 
 
 class DashboardTests(unittest.TestCase):
@@ -45,6 +48,17 @@ class DashboardTests(unittest.TestCase):
         result=topdown(self.report,self.geometry,ImageFont.load_default())
         self.assertEqual(result.size,(500,350))
         self.assertGreater(len(result.getcolors(200000)),1)
+
+    @unittest.skipUnless(Path(FONT).is_file(),"Japanese font not available")
+    def test_unverified_note_drawn_on_its_own_line(self):
+        im=np.zeros((720,1280,3),np.uint8)
+        gate={"allowed":True,"status":"校正条件と読取値一致（物理的固定は未証明）","reasons":[]}
+        from vision.aruco_monitor import analyze
+        report=analyze(im)  # complete pixel-only report (no markers)
+        plain,_=compose(im,dict(report,metric_gate=dict(gate,unverified=[])),FONT)
+        noted,_=compose(im,dict(report,metric_gate=dict(gate,unverified=["ズーム未確認（読取不可）"])),FONT)
+        self.assertEqual(plain.size,noted.size)
+        self.assertNotEqual(plain.tobytes(),noted.tobytes())
 
 
 if __name__=="__main__":

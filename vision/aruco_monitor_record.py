@@ -108,7 +108,24 @@ def validate_conditions(record):
         _text(cap["fourcc"], "fourcc")
     for key in ("focus_requested", "focus_raw", "autofocus_raw"):
         _number(cap.get(key), key)
+    # Optional: records made before zoom was read lack the key; None = unreadable.
+    if cap.get("zoom_raw") is not None:
+        _number(cap["zoom_raw"], "zoom_raw")
     return record
+
+
+def zoom_status(meta, cap):
+    """(mismatch_reason or None, unverified_note or None) for the zoom readback.
+
+    Equal numeric readbacks are a consistent driver value, not a proven fixed zoom;
+    a missing/unreadable value is reported as unverified and never as fixed.
+    """
+    now, then = meta.get("zoom_raw"), cap.get("zoom_raw")
+    if now is not None and then is not None:
+        return ("ズーム読取値が校正時と不一致" if now != then else None), None
+    if "zoom_raw" not in cap:
+        return None, "ズーム未確認（校正記録にズーム値なし）"
+    return None, "ズーム未確認（読取不可）"
 
 
 def load_conditions_record(path, calibration):
@@ -129,17 +146,18 @@ def metric_gate(*, mode, metric, expected_resolution, meta, focus_result=None,
                 record=None, requested_focus=None):
     """Decide whether this frame may show metric values; reasons are displayed."""
     if mode == "synthetic":
-        return {"allowed": True, "status": "合成データ（仮想校正）", "reasons": []}
+        return {"allowed": True, "status": "合成データ（仮想校正）", "reasons": [], "unverified": []}
     reasons = []
+    unverified = []
     actual = meta.get("actual_resolution")
     if expected_resolution is not None and actual != list(expected_resolution):
         reasons.append(f"解像度不一致 要求{list(expected_resolution)} 実際{actual}")
     if not metric:
         return {"allowed": False, "status": "画素診断のみ",
-                "reasons": reasons + ["校正・配置未指定"]}
+                "reasons": reasons + ["校正・配置未指定"], "unverified": []}
     if mode == "video":
         return {"allowed": not reasons, "status": "撮影条件未確認（保存動画）",
-                "reasons": reasons}
+                "reasons": reasons, "unverified": []}
     if mode != "live":
         raise ValueError("unknown source mode")
     if record is None:
@@ -159,9 +177,15 @@ def metric_gate(*, mode, metric, expected_resolution, meta, focus_result=None,
             reasons.append("焦点読取値が校正時と不一致")
         if meta.get("autofocus_raw") != cap["autofocus_raw"]:
             reasons.append("AF読取値が校正時と不一致")
+        mismatch, note = zoom_status(meta, cap)
+        if mismatch:
+            reasons.append(mismatch)
+        if note:
+            unverified.append(note)
     allowed = not reasons
     status = ("校正条件と読取値一致（物理的固定は未証明）" if allowed else "校正条件不一致")
-    return {"allowed": allowed, "status": status, "reasons": reasons}
+    return {"allowed": allowed, "status": status, "reasons": reasons,
+            "unverified": unverified}
 
 
 def write_new_files(files):

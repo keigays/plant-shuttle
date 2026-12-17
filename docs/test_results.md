@@ -370,3 +370,20 @@ Claude Codeが実行。環境 C:\…\anaconda3\envs\plant-shuttle\python.exe（s
 
 ## 2026-12-16 最新コミットの確認と暫定判定方法の反映（AI実行）
 確認：HEAD af902efe621d7e5f477afd68be814d4f84417356 は origin/feature/aruco-monitor と一致。前節の213/213 OK は af902ef と同一内容の作業ツリーで実行（コミット後の差分なしを git diff で確認）したため、同一コード・同一条件として再実行しない（AGENTS.md の効率化規定）。今回の変更（暫定判定方法の印付け、vision/step_evaluation.py と tests/test_step_evaluation.py のみ）の影響範囲として、指定Anaconda環境 plant-shuttle（Python 3.14.10）で python -m unittest tests.test_step_evaluation を実行、24/24 OK、1.87秒（既存22件＋新規2件、隠れ比較の試験1件を暫定方法に合わせて変更）。他モジュールは step_evaluation を参照しないため再実行していない。カメラ・機器接続なし。
+
+
+## 2026-12-17 段階A-1（4K取得確認）実施結果：映像が真っ黒（ユーザー実施）
+条件（ユーザー承認）：DW50 Pro、--camera 1、DirectShow、MJPG、3840×2160要求、実寸計測なし、AGV・アーム電源OFF。コード e727c4f。結果：GUIは起動、映像領域が真っ黒、検出時間 26.45 ms、右側「計測: 画素診断のみ／校正・配置未指定」。画面下端の解像度・FPS・AF・焦点の行は見えなかった。S保存なし（my_test_images/stageA1_01 は存在しない）ため、実際の解像度・FPS・AF・焦点値の記録はない。判定：A-1不成立（中止条件「映像の異常」）。
+調査（AI、カメラ起動なし）：(1) 2026-12-11 の results/probe_*.jpg を数値確認。DirectShow で3840×2160を要求し3840×2160が返った画像は MJPG・YUY2 とも平均輝度0・最大0（真っ黒）。MSMF の3840×2160は MJPG・YUY2 とも正常（平均約110）。DirectShow でも2560×1440以下は正常。probe は約40フレーム読んだ後の画像なので、起動直後だけの黒ではない。(2) 旧 aruco_angle_test.py の既定はWindowsでMSMF、実測メモ「DW50 Pro 実測: MSMF=4K約30fps / DSHOW=MJPGにならず4K 1fps」。以前4Kで動いていた経路はMSMF。(3) 機器一覧（ffmpeg の DirectShow 列挙のみ、ストリームは開かない）：0 Chicony USB2.0 Camera、1 Depstech webcam、2 OBS Virtual Camera。(4) 画面は論理1536×864・表示倍率125%。ツールは最大1400×900で描くが、Windowsが125%に拡大し（スクリーンショットの幅1752≒1400×1.25）、高さが画面を超えるため、下端に描く3つの文字列（解像度等の行、操作説明、「診断専用・実機制御不可」）がすべて画面外に出た。値の表示処理の誤りではない。(5) 検出時間26 msは4K相当の大きさの画像を処理していることと整合（1280×720なら数ms程度）。ただし保存がないため実際の解像度は未確認。
+結論：映像が黒い原因は、DW50 Pro で DirectShow・4K を使ったこと（過去記録と一致）で、GUIの描画ではないと判断。最終確認は MSMF での再実施（要承認）。
+
+
+## 2026-12-17 ChArUco対応の追加後の回帰（AI実行）
+指定Anaconda環境 plant-shuttle（Python 3.14.10、OpenCV 5.0.0）。対象：7768b14 に ChArUco 対応を加えた作業ツリー（未コミット）。python -m unittest で test_aruco_monitor*、test_vision_*、test_frames、test_step_evaluation、test_charuco_calibration（新規15件）を指定、230/230 OK、5.6秒。開発中の失敗：新規3件（検出結果の型の期待値誤り1件、合成画像の許容差が厳しすぎた2件。半ピクセルのずれを測定し系統誤差なし（平均0.07px以下）を確認してから、合成用の許容差を再投影1.0px・移動量±1.0mmに変更。先生の基準ではない）。カメラ・機器接続なし。実画像でのChArUco検出・校正は未確認。印刷用画像 my_test_images/charuco_7x10_sq25_mk18_A4_600dpi.png（4961×7016 px、600 dpi、SHA256 6791e0f94dd9623bd24584cf8fa5f4501472969f4c25ae32c8476610e5524f08、コミットしない）を作成。
+
+
+
+## 2026-12-17 表示の縮小修正・ズーム読取値の記録と照合（AI実行）
+指定Anaconda環境 plant-shuttle（Python 3.14.10、OpenCV 5.0.0）。対象：7768b14 に ChArUco 対応・表示修正・ズーム記録を加えた作業ツリー。python -m unittest discover -s tests を実行、597/597 OK、約9秒（前回の230件は ArUco 関連の一部モジュールだけを指定した件数。今回は tests/ 全体）。新規：表示の縮小4件、ズーム読取2件（test_aruco_monitor_live）、ズーム照合1件・記録の型検査の追加（test_aruco_monitor_records）、未確認表示1件（test_aruco_monitor_dashboard）。開発中の失敗：新規の表示試験1件が、試験側で作った report の項目不足（KeyError）で2回失敗。実際の analyze() の出力を使う形に直して成功。製品コードの誤りではない。
+画面の実測（カメラなし、--synthetic で起動して DPI 対応の測定スクリプトで確認、確認後に終了）：作業領域 1920×1020（物理、表示倍率125%）、ウィンドウ 1631×1009（物理、左上0,0）で画面内に収まった。4K相当の画面（1460×870）の縮小率は0.883。修正前の計算（最大1400×900）では作業領域の高さを超える。下端の安全表示、解像度・FPS・取得方式、AF・焦点・ズーム、操作説明がすべて読めることを画像で確認。最初の確認で1行目が安全表示（「合成データ・実測ではありません」）と重なっていたため、1行目を安全表示の右に移して再確認した。PowerShell の画面キャプチャは DPI 非対応のため画面の一部しか写らず、判定に使っていない。
+

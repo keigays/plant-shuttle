@@ -82,3 +82,11 @@ PR29 main反映3dd4d43。ユーザー承認：条件付きPR29マージ、マウ
 
 ## 2026-12-16 暫定判定方法の反映・4K取得確認手順・独立レビュー依頼の整理
 af902ef が origin と一致することを確認。コミット c0b2dc10e9c9945099354ac729817cbb1c41712d（暫定判定の印付け・手順書）。独立レビュー（ChatGPT）の対象は 857dd1e→c0b2dc1 で確定、依頼書 docs/review_request_c0_c2.md。ユーザー決定の暫定判定方法（decisions.md 同日、先生の承認前）を step_evaluation の出力に印付け（provisional_adopted）、全候補の出力は維持。試験 24/24 OK（影響範囲）。手順書の段階A（4K取得確認）を A-1 取得、A-2 手動焦点、A-3 再起動確認に分け、画面の確認項目・中止条件・記録項目を記載。段階BにC1の100mm試験の撮影を追加。独立レビュー依頼は docs/review_request_c0_c2.md。commit/push はユーザー承認済み。段階A-1（DW50 Pro、3840×2160要求、DirectShow・MJPG、計測なし）のUSBカメラ起動はユーザー承認済み、人が実行し結果を記録する。A-2以降・実際の校正は未承認。アーム・AGV操作、既存校正データの上書き、再学習、PRマージは禁止。
+
+## 2026-12-17 A-1の黒画面調査・ChArUco対応（無接続）
+コミット 7768b14（言語方針 AGENTS.md・CLAUDE.md、ChArUco予定の文書）をプッシュ。A-1（DirectShow・MJPG・4K、DW50 Pro、--camera 1）は映像が真っ黒で不成立、S保存なし。原因はDW50 ProのDirectShow 4K（2026-12-11 probe でも真っ黒、MSMFは正常）と判断。画面下端の値が見えないのは表示倍率125%でウィンドウが画面より高くなるため（表示処理の誤りではない）。手順書を MSMF に変更。ChArUco対応（vision/aruco_calibration_record.py の Chessboard/Charuco、vision/step_evaluation.py の c1、vision/charuco_board_image.py、tests/test_charuco_calibration.py 15件）を実装、230/230 OK。印刷用画像を my_test_images に作成（コミットしない）。以上の実装と記録は未コミット（commit/push はユーザー承認待ち）。次：MSMFでのA-1再実施（要承認）、ボード印刷と実寸測定、表示の縮小（下端が見える）修正の承認判断。禁止：既存校正データ変更、AGV・アーム操作、PRマージ。
+
+
+## 2026-12-17 表示の縮小修正・ズーム記録（無接続）
+ユーザー承認に基づき、ライブ表示を画面の作業領域に収まるよう縮小（表示だけ、検出・保存は元のサイズ）、下端に2行（解像度・FPS・取得方式・映像形式／AF・焦点・ズーム、読めない値は「未確認」）を表示。ズームは読むだけで、校正の条件一致と計測時の照合に追加（読めない場合は未確認、固定とは扱わない）。tests/ 全体 597/597 OK。合成モードで125%表示の画面に収まることを実測。ChArUco対応と合わせてコミット（承認済み）。次：MSMFでのA-1再実施（承認済み、人が実行）、結果の report.json をAIが確認・記録。A-2以降・既存校正データ変更・AGV・アーム操作・再学習・PRマージは未承認。
+

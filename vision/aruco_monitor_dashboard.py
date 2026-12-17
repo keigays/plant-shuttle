@@ -183,6 +183,8 @@ def compose(image,report,font_path,*,geometry=None,detail=False,hit_regions=None
         line("計測: "+gate["status"],"white" if gate["allowed"] else warn)
         for reason in gate["reasons"][:3]:
             line("  "+reason,warn)
+        for note in gate.get("unverified",())[:1]:
+            line("  "+note,"#ffdd55")
     if report.get("ui_message"):
         line(report["ui_message"],"#ffdd55")
     x=12;y=camera.height+10;line("認識状況 / 再投影誤差")

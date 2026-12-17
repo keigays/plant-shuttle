@@ -16,8 +16,8 @@ import json
 import math
 from pathlib import Path
 import numpy as np
-from .aruco_calibration_record import (board_points, collect_snapshots, find_chessboard,
-    load_consistent, read_gray)
+from .aruco_calibration_record import (Chessboard, add_board_arguments, board_from_args,
+    collect_snapshots, load_consistent, read_gray)
 from .aruco_monitor_core import measurements, relative
 from .aruco_monitor_record import code_revision, file_sha256, utc_now, write_new_files
 from .calibration import read_legacy_npz
@@ -102,23 +102,32 @@ def c1_quality(npz_path):
             "fx_fy_diff_percent": diff, "checks": checks}
 
 
-def board_pose(image, k, d, objp, inner_corners):
-    """T_cam_board (mm) and reprojection RMS of one chessboard image."""
+def board_pose(image, k, d, board):
+    """T_cam_board (mm), reprojection RMS and point count of one board image.
+
+    board is a Chessboard or Charuco (aruco_calibration_record).
+    """
     import cv2
-    corners = find_chessboard(image, inner_corners)
-    if corners is None:
-        raise ValueError("chessboard not found")
+    found = board.detect(image)
+    if found is None:
+        raise ValueError("calibration board not found")
+    objp, corners = found
     ok, rv, tv = cv2.solvePnP(objp, corners, k, d)
     if not ok:
         raise ValueError("solvePnP failed")
     proj, _ = cv2.projectPoints(objp, rv, tv, k, d)
     rms = float(np.sqrt(np.mean(np.sum((proj - corners) ** 2, axis=2))))
     r, _ = cv2.Rodrigues(rv)
-    return make_T(r, tv.reshape(3)), rms
+    return make_T(r, tv.reshape(3)), rms, int(len(objp))
 
 
-def c1_move(near, far, npz_path, *, inner_corners, square_mm):
-    """Board moved ~100 mm away between two live snapshots (near -> far)."""
+def c1_move(near, far, npz_path, *, board=None, inner_corners=None, square_mm=None):
+    """Board moved ~100 mm away between two live snapshots (near -> far).
+
+    board: Chessboard or Charuco; inner_corners/square_mm keep the chessboard form.
+    """
+    if board is None:
+        board = Chessboard(inner_corners, square_mm)
     near, far = Path(near), Path(far)
     data = Path(npz_path).read_bytes()
     k, d, dims, _, _ = read_legacy_npz(data)
@@ -126,12 +135,11 @@ def c1_move(near, far, npz_path, *, inner_corners, square_mm):
     res = loaded[0][2]["actual_resolution"]
     if list(res) != list(dims):
         raise ValueError(f"snapshot resolution {res} differs from calibration {list(dims)}")
-    objp = board_points(inner_corners, square_mm)
     poses = []
     for folder, _, cond in loaded:
-        T, rms = board_pose(read_gray(folder, cond["actual_resolution"]), k, d, objp,
-                            tuple(inner_corners))
-        poses.append({"folder": folder.name, "T_cam_board": T.tolist(), "pnp_rms_px": rms})
+        T, rms, n = board_pose(read_gray(folder, cond["actual_resolution"]), k, d, board)
+        poses.append({"folder": folder.name, "T_cam_board": T.tolist(), "pnp_rms_px": rms,
+                      "points": n})
     a, b = (np.array(p["T_cam_board"]) for p in poses)
     delta = b[:3, 3] - a[:3, 3]
     d3 = float(np.linalg.norm(delta))
@@ -140,7 +148,7 @@ def c1_move(near, far, npz_path, *, inner_corners, square_mm):
     turn = _deg(rotation_angle(a[:3, :3].T @ b[:3, :3]))
     return {"poses": poses, "delta_cam_mm": delta.tolist(), "displacement_3d_mm": d3,
             "depth_difference_mm": depth, "along_board_normal_mm": normal,
-            "board_rotation_change_deg": turn,
+            "board_rotation_change_deg": turn, "board": board.describe(),
             "conditions": loaded[0][2],
             "checks": [judge("c1_move", "ボード原点の3次元移動量", d3, provisional=True),
                        judge("c1_move", "カメラ奥行き(z)の差", depth),
@@ -460,13 +468,13 @@ def _header(step):
             "formal_result": None, "formal_result_note": "合否は人が判定する"}
 
 
-def run_c1(npz, near=None, far=None, inner_corners=None, square_mm=None):
+def run_c1(npz, near=None, far=None, board=None):
     result = dict(_header("C1"), quality=c1_quality(npz), move=None)
     result["checks"] = list(result["quality"]["checks"])
     if near or far:
-        if not (near and far and inner_corners and square_mm):
-            raise ValueError("near, far, inner corners and square size are all required")
-        result["move"] = c1_move(near, far, npz, inner_corners=inner_corners, square_mm=square_mm)
+        if not (near and far and board is not None):
+            raise ValueError("near, far and the board are all required")
+        result["move"] = c1_move(near, far, npz, board=board)
         result["checks"] += result["move"]["checks"]
     return result
 
@@ -482,8 +490,7 @@ def main():
     c1.add_argument("--calibration", required=True, help="NPZ (read only)")
     c1.add_argument("--near", type=Path, help="snapshot folder before moving the board")
     c1.add_argument("--far", type=Path, help="snapshot folder after moving 100 mm away")
-    c1.add_argument("--inner-corners", nargs=2, type=int, metavar=("COLS", "ROWS"))
-    c1.add_argument("--square-mm", type=float)
+    add_board_arguments(c1)
     c2 = sub.add_parser("c2")
     c2.add_argument("--target", required=True, help="e.g. pallet_1, agv_1")
     c2.add_argument("--base", help="reference set; omitted = camera frame")
@@ -497,7 +504,8 @@ def main():
     a = p.parse_args()
     try:
         if a.step == "c1":
-            result = run_c1(a.calibration, a.near, a.far, a.inner_corners, a.square_mm)
+            board = board_from_args(a) if (a.near or a.far) else None
+            result = run_c1(a.calibration, a.near, a.far, board)
         else:
             names = [n for n, _ in a.series]
             if len(set(names)) != len(names):

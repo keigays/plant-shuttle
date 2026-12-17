@@ -12,7 +12,61 @@ from .markers import PoseLimits
 from .aruco_monitor_record import (save_snapshot, finite_or_none, metric_gate,
     load_conditions_record, code_revision)
 
-__all__ = ["DiagnosticCapture", "fourcc_text", "save_snapshot", "main"]
+__all__ = ["DiagnosticCapture", "fourcc_text", "save_snapshot", "main",
+           "work_area", "fit_display", "status_lines"]
+
+# Window border + title bar allowance, in the same (logical) pixels as work_area().
+WINDOW_MARGIN = (16, 48)
+FALLBACK_AREA = (0, 0, 1280, 720)
+
+
+def work_area():
+    """Usable desktop rectangle (left, top, width, height) excluding the taskbar.
+
+    In a DPI-unaware process Windows reports logical pixels and scales the
+    window by the same factor, so the window fits at any display scaling.
+    Returns FALLBACK_AREA when the value cannot be read (non-Windows, error).
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+        rect = wintypes.RECT()
+        if ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(rect), 0):  # SPI_GETWORKAREA
+            w, h = rect.right-rect.left, rect.bottom-rect.top
+            if w > 0 and h > 0:
+                return rect.left, rect.top, w, h
+    except (AttributeError, OSError):
+        pass
+    return FALLBACK_AREA
+
+
+def fit_display(size, area, margin=WINDOW_MARGIN):
+    """Scale (<=1) so a window showing an image of `size` fits inside `area`.
+
+    Display only: the camera frame, detection and saved files keep full size.
+    """
+    w, h = size
+    aw, ah = area[2]-margin[0], area[3]-margin[1]
+    if w <= 0 or h <= 0 or aw <= 0 or ah <= 0:
+        raise ValueError("invalid display size")
+    return min(1., aw/w, ah/h)
+
+
+def _raw(v):
+    return "未確認" if v is None else f"{v:g}"
+
+
+def status_lines(report):
+    """Bottom status text; unreadable driver values are shown as 未確認."""
+    fps = report.get("observed_loop_fps")
+    res = report.get("actual_resolution")
+    fmt = report.get("fourcc") or "未確認"
+    first = f"解像度 {res[0]}×{res[1]}" if res else "解像度 未確認"
+    first += f" / FPS {fps:.1f}" if fps else " / FPS 測定中"
+    first += f" / {report.get('backend') or '-'} {fmt}"
+    second = (f"AF {_raw(report.get('autofocus_raw'))} / 焦点 {_raw(report.get('focus_raw'))}"
+              f" / ズーム {_raw(report.get('zoom_raw'))}（読取値・固定は未証明）")
+    return first, second
 
 
 def fourcc_text(value):
@@ -101,6 +155,9 @@ class DiagnosticCapture:
                 "fourcc":fourcc_text(v) if v is not None else None,
                 "autofocus_raw":number(cv2.CAP_PROP_AUTOFOCUS) if self.live else None,
                 "focus_raw":number(cv2.CAP_PROP_FOCUS) if self.live else None,
+                # Read only (never set). A driver may return 0 for an unsupported
+                # property, so a value is a readback, not proof of a fixed zoom.
+                "zoom_raw":number(cv2.CAP_PROP_ZOOM) if self.live else None,
                 "source":"live_unverified" if self.live else "saved_video"}
 
     def close(self):
@@ -223,6 +280,8 @@ def main():
     try:
         if live and focus is not None:
             focus_result=source.focus(auto=False,value=focus)
+        area=work_area()
+        placed=False
         cv2.namedWindow("ArUco monitor",cv2.WINDOW_AUTOSIZE)
         cv2.setMouseCallback("ArUco monitor",on_mouse)
         while True:
@@ -231,7 +290,7 @@ def main():
                 break
             now=time.perf_counter()
             meta=({"source":"synthetic_demo","actual_resolution":[frame.shape[1],frame.shape[0]],
-                   "autofocus_raw":None,"focus_raw":None} if args.synthetic else source.metadata(frame))
+                   "autofocus_raw":None,"focus_raw":None,"zoom_raw":None} if args.synthetic else source.metadata(frame))
             gate=metric_gate(mode=mode,metric=metric,
                 expected_resolution=(args.width,args.height) if live or metric else None,
                 meta=meta,focus_result=focus_result,record=record,
@@ -263,19 +322,27 @@ def main():
             panel,preview_size=compose(marked,report,args.font,geometry=geometry,
                 detail=state["detail"],hit_regions=regions)
             d=ImageDraw.Draw(panel)
-            fps=report["observed_loop_fps"]
-            d.text((12,panel.height-30),
-                f"解像度 {report['actual_resolution']} / FPS {fps or 0:.1f} / AF {report['autofocus_raw']} / 焦点 {report['focus_raw']}",
-                font=font,fill="white")
+            first,second=status_lines(report)
+            # compose() writes the safety notice at (12, height-55); keep it and
+            # start the status to its right (width of the longer notice text).
+            d.text((36+int(font.getlength("合成データ・実測ではありません")),panel.height-55),
+                   first,font=font,fill="white")
+            d.text((12,panel.height-30),second,font=font,fill="white")
             d.text((panel.width-520,panel.height-55),"左:対象 右:基準 B:切替 C:解除 R:自動 T:詳細",font=font,fill="white")
             d.text((panel.width-520,panel.height-30),"X/D/G:表示 S:保存 A/M:AF [ ]:焦点 Q:終了",font=font,fill="white")
             display=cv2.cvtColor(np.asarray(panel),cv2.COLOR_RGB2BGR)
-            scale=min(1.,1400/display.shape[1],900/display.shape[0])
-            shown=cv2.resize(display,None,fx=scale,fy=scale)
+            # Only the on-screen copy is reduced; detection used `frame` and S saves
+            # the full-size frame and panel.
+            scale=fit_display((display.shape[1],display.shape[0]),area)
+            shown=display if scale>=1. else cv2.resize(display,None,fx=scale,fy=scale,
+                                                       interpolation=cv2.INTER_AREA)
             h,w=frame.shape[:2]
             mouse["context"]=(report,(shown.shape[1],shown.shape[0]),panel.size,
                 preview_size,(w,h),regions)
             cv2.imshow("ArUco monitor",shown)
+            if not placed:
+                cv2.moveWindow("ArUco monitor",area[0],area[1])
+                placed=True
             action=handle_key(cv2.waitKey(30 if args.synthetic else 1)&255,state)
             if action=="quit":
                 break

@@ -4,7 +4,8 @@ from pathlib import Path
 import json
 import cv2
 import numpy as np
-from vision.aruco_monitor_live import DiagnosticCapture, fourcc_text, save_snapshot
+from vision.aruco_monitor_live import (DiagnosticCapture, fourcc_text, save_snapshot,
+    work_area, fit_display, status_lines, WINDOW_MARGIN)
 
 
 class FakeCapture:
@@ -114,6 +115,65 @@ class LiveTests(unittest.TestCase):
             self.assertTrue(json.loads((folder/"report.json").read_text(encoding="utf-8"))["diagnostic_only"])
             with self.assertRaises(FileExistsError):
                 save_snapshot(folder,frame,preview,{})
+
+
+class DisplayFitTests(unittest.TestCase):
+    """Approved 2026-12-17: whole window visible at 125% scaling; display-only."""
+    PANEL=(1460,870)  # compose() size for a 4K frame (960x540 preview + 500 side)
+
+    def test_old_limit_overflowed_125_percent_work_area(self):
+        area=(0,0,1536,816)  # 1920x1080 at 125% minus taskbar, logical pixels
+        old=min(1.,1400/self.PANEL[0],900/self.PANEL[1])
+        self.assertGreater(self.PANEL[1]*old+WINDOW_MARGIN[1],area[3])
+        s=fit_display(self.PANEL,area)
+        self.assertLessEqual(self.PANEL[0]*s+WINDOW_MARGIN[0],area[2])
+        self.assertLessEqual(self.PANEL[1]*s+WINDOW_MARGIN[1],area[3])
+        self.assertGreater(s,0.8)  # text stays readable (18px font -> >14px)
+
+    def test_never_enlarges_and_rejects_bad_area(self):
+        self.assertEqual(fit_display((640,480),(0,0,3840,2160)),1.)
+        with self.assertRaises(ValueError):
+            fit_display(self.PANEL,(0,0,10,10))
+
+    def test_work_area_shape(self):
+        x,y,w,h=work_area()
+        self.assertTrue(w>0 and h>0)
+
+    def test_status_lines_show_unreadable_as_unverified(self):
+        a,b=status_lines({"actual_resolution":[3840,2160],"observed_loop_fps":29.5,
+            "backend":"msmf","fourcc":"MJPG","autofocus_raw":0.,"focus_raw":30.,"zoom_raw":None})
+        self.assertIn("3840×2160",a)
+        self.assertIn("29.5",a)
+        self.assertIn("msmf MJPG",a)
+        self.assertIn("焦点 30",b)
+        self.assertIn("ズーム 未確認",b)
+        a,b=status_lines({"actual_resolution":None,"observed_loop_fps":None})
+        self.assertIn("解像度 未確認",a)
+        self.assertIn("AF 未確認",b)
+
+
+class ZoomReadTests(unittest.TestCase):
+    def test_zoom_read_never_set(self):
+        f=FakeCapture(np.zeros((4,4,3),np.uint8))
+        f.properties[cv2.CAP_PROP_ZOOM]=100.
+        s=DiagnosticCapture(lambda:f,live=True,approved=True,fourcc="MJPG")
+        try:
+            s.focus(auto=False,value=30)
+            m=s.metadata(s.read())
+            self.assertEqual(m["zoom_raw"],100.)
+            self.assertNotIn(cv2.CAP_PROP_ZOOM,[p for p,v in f.calls])
+            f.properties[cv2.CAP_PROP_ZOOM]=float("nan")
+            self.assertIsNone(s.metadata(s.read())["zoom_raw"])
+        finally:
+            s.close()
+
+    def test_video_has_no_zoom(self):
+        f=FakeCapture(np.zeros((4,4,3),np.uint8))
+        s=DiagnosticCapture(lambda:f,live=False)
+        try:
+            self.assertIsNone(s.metadata(s.read())["zoom_raw"])
+        finally:
+            s.close()
 
 
 if __name__=="__main__":

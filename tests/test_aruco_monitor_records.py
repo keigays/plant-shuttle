@@ -69,6 +69,25 @@ class GateTests(unittest.TestCase):
             self.assertFalse(g["allowed"],word)
             self.assertTrue(any(word in r for r in g["reasons"]),(word,g["reasons"]))
 
+    def test_zoom_readback(self):
+        rec=record()
+        rec["capture"]["zoom_raw"]=100.
+        g=self.gate(record=rec,meta=meta(zoom_raw=100.))
+        self.assertTrue(g["allowed"])
+        self.assertEqual(g["unverified"],[])
+        self.assertNotIn("ズーム",g["status"])
+        g=self.gate(record=rec,meta=meta(zoom_raw=120.))
+        self.assertFalse(g["allowed"])
+        self.assertIn("ズーム読取値が校正時と不一致",g["reasons"])
+        # Unreadable now, unreadable at calibration, or not recorded: never "fixed".
+        for r,m in ((rec,meta(zoom_raw=None)),(dict(record(),capture=dict(CAPTURE,zoom_raw=None)),
+                     meta(zoom_raw=100.)),(record(),meta(zoom_raw=100.))):
+            g=self.gate(record=r,meta=m)
+            self.assertTrue(g["allowed"])
+            self.assertEqual(len(g["unverified"]),1)
+            self.assertIn("ズーム未確認",g["unverified"][0])
+            self.assertNotIn("ズーム",g["status"])
+
     def test_video_marked_unverified_and_pixel_only(self):
         g=self.gate(mode="video",record=None,focus_result=None)
         self.assertTrue(g["allowed"])
@@ -104,6 +123,13 @@ class RecordFileTests(unittest.TestCase):
         bad["capture"]=dict(CAPTURE,focus_raw=float("nan"))
         with self.assertRaises(ValueError):
             validate_conditions(bad)
+        bad=record()
+        bad["capture"]["zoom_raw"]=float("inf")
+        with self.assertRaises(ValueError):
+            validate_conditions(bad)
+        ok=record()
+        ok["capture"]["zoom_raw"]=None
+        validate_conditions(ok)
         bad=record()
         del bad["capture"]["autofocus_raw"]
         with self.assertRaises(ValueError):
@@ -258,11 +284,13 @@ class CalibrationRecordTests(unittest.TestCase):
             loaded=load_conditions_record(path,cal)
             self.assertEqual(loaded["capture"]["focus_requested"],30.)
             self.assertEqual(loaded["capture"]["fourcc"],"MJPG")
+            self.assertIsNone(loaded["capture"]["zoom_raw"])  # snapshots had no zoom readback
+            self.assertIn("zoom",loaded["limitations"])
 
     def test_mixed_conditions_rejected(self):
         for override in ({"focus_raw":31.0},{"autofocus_raw":1.0},{"backend":"msmf"},
                          {"focus_request_result":dict(FOCUS,auto_requested=True)},
-                         {"source":"saved_video"}):
+                         {"source":"saved_video"},{"zoom_raw":100.0}):
             with TemporaryDirectory() as root:
                 self.write_snapshots(root,n=4,**override)
                 with self.assertRaises(ValueError,msg=override):

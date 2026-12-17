@@ -127,7 +127,7 @@ class C1Tests(unittest.TestCase):
                         inner_corners=(9, 6), square_mm=28.)
         with TemporaryDirectory() as d:
             near, far = self.move_folders(d, blank=True)
-            with self.assertRaisesRegex(ValueError, "chessboard not found"):
+            with self.assertRaisesRegex(ValueError, "calibration board not found"):
                 c1_move(near, far, write_npz(Path(d) / "c.npz"), inner_corners=(9, 6), square_mm=28.)
         with TemporaryDirectory() as d:
             near, far = self.move_folders(d, far_extra={"focus_raw": 40.0})

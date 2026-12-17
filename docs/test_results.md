@@ -393,3 +393,10 @@ Claude Codeが実行。環境 C:\…\anaconda3\envs\plant-shuttle\python.exe（s
 保存1件（my_test_images/stageA1_02、コミットしない）の report.json：actual_resolution [3840, 2160]、backend msmf、property_set_results {fourcc: false, width: true, height: true}、fourcc（読取）null、reported_fps 30.0、observed_loop_fps 10.46、autofocus_raw 0.0、focus_raw 0.0、zoom_raw 0.0、focus_request_result null（焦点を要求していないため）、detection_ms 37.9、frame_number 999、metric_gate「画素診断のみ」。raw.png は3840×2160、平均輝度110.3（黒画面ではない）、目視でピントは合っている。
 判定：A-1の取得確認は成立（4K・MSMFで映像正常、表示も正常）。未確認：(1) 映像形式。MJPGの要求は失敗（false）し、読取値も形式名として読めない。実際の転送形式は不明。(2) AF・焦点・ズームの0が実際の値か、読めない・未対応のために0なのか。保存データだけでは区別できない。旧スクリプトの焦点515はDirectShow・1280×720での値で（capture_usb.py・camera_angle.py）、MSMFでの読取記録は過去にもない。OpenCVのMSMF実装の確認は、ソースの取得が途中で切れたため未確定。A-2で焦点を要求し、設定結果と読取値・映像の変化で確かめる。
 FPS：カメラ申告30、処理込みのループ約9〜10（4Kの検出約38〜41 msと画面描画を含む）。基準はなく、D10で評価する。
+
+
+## 2026-12-17 段階A-2 手動焦点（MSMF）結果（ユーザー実施、AI記録）
+条件（ユーザー承認）：DW50 Pro（番号1）、MSMF、MJPG要求、3840×2160、--focus 515、--focus-step 20、ズームは変更しない、実寸計測なし、AGV・アーム電源OFF。コード aace9cc（変更なし）。
+保存2件（my_test_images/stageA2_01、コミットしない）：(1) 焦点要求515：focus_request_result {auto_requested: false, auto_set_ok: true, focus_requested: 515, focus_set_ok: true, auto_raw: 0, focus_raw: 0}。(2) 焦点要求555（] を2回）：同じく設定はすべて true、読取値 0。両方とも actual_resolution [3840, 2160]、backend msmf、autofocus_raw 0、focus_raw 0、zoom_raw 0、FOURCC設定 false、ループ8.4〜8.9 fps、検出約48 ms。
+ユーザー観察：[ と ] で映像が目で見て分かるほどぼけたり、はっきりしたりした。
+判定：MSMFで手動焦点の制御は効いている（ユーザーの目視と、設定の戻り値 true による。2枚の画像はボードの位置が違うため、鮮明さの数値比較はしていない）。AF・焦点・ズームの読取値は、要求値を変えても0のままで、このカメラ・MSMFでは読取値として使えない（実際の状態を表していない）。最適な焦点値は未記録（A-3の前にユーザーが決める）。

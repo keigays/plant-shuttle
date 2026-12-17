@@ -387,3 +387,9 @@ Claude Codeが実行。環境 C:\…\anaconda3\envs\plant-shuttle\python.exe（s
 指定Anaconda環境 plant-shuttle（Python 3.14.10、OpenCV 5.0.0）。対象：7768b14 に ChArUco 対応・表示修正・ズーム記録を加えた作業ツリー。python -m unittest discover -s tests を実行、597/597 OK、約9秒（前回の230件は ArUco 関連の一部モジュールだけを指定した件数。今回は tests/ 全体）。新規：表示の縮小4件、ズーム読取2件（test_aruco_monitor_live）、ズーム照合1件・記録の型検査の追加（test_aruco_monitor_records）、未確認表示1件（test_aruco_monitor_dashboard）。開発中の失敗：新規の表示試験1件が、試験側で作った report の項目不足（KeyError）で2回失敗。実際の analyze() の出力を使う形に直して成功。製品コードの誤りではない。
 画面の実測（カメラなし、--synthetic で起動して DPI 対応の測定スクリプトで確認、確認後に終了）：作業領域 1920×1020（物理、表示倍率125%）、ウィンドウ 1631×1009（物理、左上0,0）で画面内に収まった。4K相当の画面（1460×870）の縮小率は0.883。修正前の計算（最大1400×900）では作業領域の高さを超える。下端の安全表示、解像度・FPS・取得方式、AF・焦点・ズーム、操作説明がすべて読めることを画像で確認。最初の確認で1行目が安全表示（「合成データ・実測ではありません」）と重なっていたため、1行目を安全表示の右に移して再確認した。PowerShell の画面キャプチャは DPI 非対応のため画面の一部しか写らず、判定に使っていない。
 
+## 2026-12-17 段階A-1 再実施（MSMF）結果（ユーザー実施、AI記録）
+条件（ユーザー承認）：DW50 Pro（レンズを覆って確認）、--camera 1、MSMF、MJPG要求、3840×2160要求、焦点指定なし、実寸計測なし、AGV・アーム電源OFF。コード 09c3f3f（変更なし）。
+ユーザー観察：映像正常、GUI下端（設定値・操作説明）表示正常、FPS表示9.2、検出時間40.95 ms、AF 0・焦点 0・ズーム 0、映像形式「未確認」。
+保存1件（my_test_images/stageA1_02、コミットしない）の report.json：actual_resolution [3840, 2160]、backend msmf、property_set_results {fourcc: false, width: true, height: true}、fourcc（読取）null、reported_fps 30.0、observed_loop_fps 10.46、autofocus_raw 0.0、focus_raw 0.0、zoom_raw 0.0、focus_request_result null（焦点を要求していないため）、detection_ms 37.9、frame_number 999、metric_gate「画素診断のみ」。raw.png は3840×2160、平均輝度110.3（黒画面ではない）、目視でピントは合っている。
+判定：A-1の取得確認は成立（4K・MSMFで映像正常、表示も正常）。未確認：(1) 映像形式。MJPGの要求は失敗（false）し、読取値も形式名として読めない。実際の転送形式は不明。(2) AF・焦点・ズームの0が実際の値か、読めない・未対応のために0なのか。保存データだけでは区別できない。旧スクリプトの焦点515はDirectShow・1280×720での値で（capture_usb.py・camera_angle.py）、MSMFでの読取記録は過去にもない。OpenCVのMSMF実装の確認は、ソースの取得が途中で切れたため未確定。A-2で焦点を要求し、設定結果と読取値・映像の変化で確かめる。
+FPS：カメラ申告30、処理込みのループ約9〜10（4Kの検出約38〜41 msと画面描画を含む）。基準はなく、D10で評価する。

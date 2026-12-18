@@ -54,6 +54,22 @@ class GateTests(unittest.TestCase):
         self.assertTrue(g["allowed"])
         self.assertIn("物理的固定は未証明",g["status"])
 
+    def test_zero_readbacks_and_provisional_are_flagged(self):
+        rec=record()
+        rec["capture"]["focus_raw"]=0.0
+        rec["purpose"]="provisional"
+        g=self.gate(record=rec,meta=meta(focus_raw=0.0))
+        self.assertTrue(g["allowed"])          # existing rule unchanged; only notes added
+        zero=[n for n in g["unverified"] if "0同士" in n]
+        self.assertEqual(len(zero),1)
+        self.assertIn("焦点",zero[0])
+        self.assertIn("AF",zero[0])
+        self.assertIn("仮校正の記録（参考値）",g["unverified"])
+        bad=record()
+        bad["purpose"]="formal"
+        with self.assertRaises(ValueError):
+            validate_conditions(bad)
+
     def test_each_mismatch_disables_metric(self):
         cases={"解像度":dict(meta=meta(actual_resolution=[1920,1080])),
                "焦点読取値":dict(meta=meta(focus_raw=35.0)),
@@ -74,7 +90,7 @@ class GateTests(unittest.TestCase):
         rec["capture"]["zoom_raw"]=100.
         g=self.gate(record=rec,meta=meta(zoom_raw=100.))
         self.assertTrue(g["allowed"])
-        self.assertEqual(g["unverified"],[])
+        self.assertFalse(any("ズーム" in n for n in g["unverified"]),g["unverified"])
         self.assertNotIn("ズーム",g["status"])
         g=self.gate(record=rec,meta=meta(zoom_raw=120.))
         self.assertFalse(g["allowed"])
@@ -84,8 +100,9 @@ class GateTests(unittest.TestCase):
                      meta(zoom_raw=100.)),(record(),meta(zoom_raw=100.))):
             g=self.gate(record=r,meta=m)
             self.assertTrue(g["allowed"])
-            self.assertEqual(len(g["unverified"]),1)
-            self.assertIn("ズーム未確認",g["unverified"][0])
+            zoom=[n for n in g["unverified"] if "ズーム" in n]
+            self.assertEqual(len(zoom),1)
+            self.assertIn("ズーム未確認",zoom[0])
             self.assertNotIn("ズーム",g["status"])
 
     def test_video_marked_unverified_and_pixel_only(self):

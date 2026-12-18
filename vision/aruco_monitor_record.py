@@ -14,6 +14,8 @@ import shutil
 
 CONDITIONS_FORMAT = "plant-shuttle.aruco-calibration-conditions"
 CONDITIONS_VERSION = 1
+# provisional: layout studies only (reference values); c1: made for the teacher's C1 test.
+PURPOSES = ("provisional", "c1")
 
 
 def utc_now():
@@ -111,6 +113,9 @@ def validate_conditions(record):
     # Optional: records made before zoom was read lack the key; None = unreadable.
     if cap.get("zoom_raw") is not None:
         _number(cap["zoom_raw"], "zoom_raw")
+    # Optional: who the calibration is for. Absent in older records.
+    if "purpose" in record and record["purpose"] not in PURPOSES:
+        raise ValueError("purpose must be provisional or c1")
     return record
 
 
@@ -182,6 +187,13 @@ def metric_gate(*, mode, metric, expected_resolution, meta, focus_result=None,
             reasons.append(mismatch)
         if note:
             unverified.append(note)
+        # 0 is what an unsupported property returns: 0 == 0 confirms nothing.
+        zero = [n for n, k in (("焦点", "focus_raw"), ("AF", "autofocus_raw"), ("ズーム", "zoom_raw"))
+                if meta.get(k) == 0 and cap.get(k) == 0]
+        if zero:
+            unverified.append("・".join(zero) + "の読取値は0同士（読取不可の可能性・一致の根拠にしない）")
+        if record.get("purpose") == "provisional":
+            unverified.append("仮校正の記録（参考値）")
     allowed = not reasons
     status = ("校正条件と読取値一致（物理的固定は未証明）" if allowed else "校正条件不一致")
     return {"allowed": allowed, "status": status, "reasons": reasons,

@@ -11,7 +11,7 @@ import json
 import math
 from pathlib import Path
 import numpy as np
-from .aruco_monitor_record import (CONDITIONS_FORMAT, CONDITIONS_VERSION, utc_now,
+from .aruco_monitor_record import (CONDITIONS_FORMAT, CONDITIONS_VERSION, PURPOSES, utc_now,
     code_revision, validate_conditions)
 
 # zoom_raw may be None (unreadable = unverified); it must still match across snapshots.
@@ -260,7 +260,7 @@ def calibrate_snapshots(folders, *, min_images, board=None, inner_corners=None, 
 
 
 def build_record(npz_bytes, summary, *, camera_id, calibration_id, inner_corners=None,
-                 square_mm=None, note=""):
+                 square_mm=None, note="", purpose=None):
     import hashlib
     c = summary["conditions"]
     record = {"format": CONDITIONS_FORMAT, "version": CONDITIONS_VERSION,
@@ -281,6 +281,8 @@ def build_record(npz_bytes, summary, *, camera_id, calibration_id, inner_corners
               "limitations": ("focus/AF/zoom are driver readbacks; physical lock and camera identity "
                               "unverified; zoom_raw null means the zoom was not readable (unverified)"),
               "note": note}
+    if purpose is not None:
+        record["purpose"] = purpose
     return validate_conditions(record)
 
 
@@ -295,6 +297,8 @@ def main():
     p.add_argument("--npz", type=Path, required=True, help="新規NPZ（既存は上書きしない）")
     p.add_argument("--record", type=Path, required=True, help="新規の条件記録JSON")
     p.add_argument("--note", default="")
+    p.add_argument("--purpose", choices=PURPOSES,
+                   help="provisional=配置検討用の仮校正（参考値）、c1=先生のC1試験用。省略時は記録しない")
     args = p.parse_args()
     for path in (args.npz, args.record):
         if path.exists():
@@ -308,7 +312,7 @@ def main():
         if not summary["rms_px"] <= args.max_rms:
             raise ValueError(f"RMS {summary['rms_px']:.4f}px exceeds --max-rms")
         record = build_record(data, summary, camera_id=args.camera_id,
-            calibration_id=args.calibration_id, note=args.note)
+            calibration_id=args.calibration_id, note=args.note, purpose=args.purpose)
         text = json.dumps(record, ensure_ascii=False, indent=2, allow_nan=False)
     except ValueError as exc:
         p.error(str(exc))

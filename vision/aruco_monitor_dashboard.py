@@ -183,7 +183,7 @@ def compose(image,report,font_path,*,geometry=None,detail=False,hit_regions=None
         line("計測: "+gate["status"],"white" if gate["allowed"] else warn)
         for reason in gate["reasons"][:3]:
             line("  "+reason,warn)
-        for note in gate.get("unverified",())[:1]:
+        for note in gate.get("unverified",())[:3]:
             line("  "+note,"#ffdd55")
     if report.get("ui_message"):
         line(report["ui_message"],"#ffdd55")
